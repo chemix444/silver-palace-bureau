@@ -28,7 +28,7 @@ New-Item -ItemType Directory -Force $res, $dist | Out-Null
 foreach ($f in 'combat\rmb.png', 'combat\shift.png', 'combat\hud_casual.png', 'combat\hud_lockon.png', 'combat\xbox_lt.png', 'combat\ps_lt.png', 'gambit\rules.json') {
   if (-not (Test-Path "$repo\assets\$f")) { throw "assets\$f is missing (docs/building.md)" }
 }
-& .venv\Scripts\python.exe -c "from rapidocr import RapidOCR; RapidOCR()"  # fetches the OCR models before bundling
+& .venv\Scripts\python.exe -c "import numpy as np; from rapidocr import RapidOCR; RapidOCR()(np.zeros((64, 64, 3), dtype=np.uint8))"  # fetches the OCR models and checks onnxruntime before bundling
 if ($LASTEXITCODE) { throw 'RapidOCR failed' }
 $helperManifest = Join-Path $repo 'scripts\helper.manifest'
 if (-not (Test-Path $helperManifest)) { throw "scripts\helper.manifest is missing" }
@@ -40,7 +40,7 @@ if ($manifestText -notmatch 'level="asInvoker"' -or $manifestText -match 'requir
   --manifest $helperManifest `
   --paths $repo --add-data "$repo\automation\templates;templates" --add-data "$repo\assets;assets" --add-data "$repo\automation\gambit\*.lua;automation\gambit" `
   --add-data "$repo\app\src\main\notify_toast.ps1;app\src\main" `
-  --add-data "$repo\app\src\renderer\assets\tray.png;app\src\renderer\assets" --collect-data rapidocr `
+  --add-data "$repo\app\src\renderer\assets\tray.png;app\src\renderer\assets" --collect-data rapidocr --collect-all onnxruntime `
   --distpath build\pyi\dist --workpath build\pyi\work --specpath build\pyi scripts\helper_entry.py
 if ($LASTEXITCODE) { throw 'PyInstaller failed' }
 Move-Item build\pyi\dist\helper (Join-Path $res 'bot')

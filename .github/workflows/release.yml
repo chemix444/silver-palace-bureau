@@ -114,16 +114,22 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           python -m pip install --upgrade pip
-          pip install opencv-python-headless numpy rapidocr lupa pyinstaller
-          python -c "from rapidocr import RapidOCR; RapidOCR()"
+          if ($LASTEXITCODE) { throw "pip upgrade failed" }
+          pip install opencv-python-headless numpy rapidocr onnxruntime lupa pyinstaller
+          if ($LASTEXITCODE) { throw "pip install failed" }
+          python -c "import numpy as np; from rapidocr import RapidOCR; ocr = RapidOCR(); ocr(np.zeros((64, 64, 3), dtype=np.uint8)); print('RapidOCR + onnxruntime OK')"
+          if ($LASTEXITCODE) { throw "RapidOCR + onnxruntime warm-up failed" }
 
       - name: Install app dependencies and run full Windows test suites
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           npm --prefix app ci
+          if ($LASTEXITCODE) { throw "npm ci failed" }
           npm --prefix app test
+          if ($LASTEXITCODE) { throw "npm test failed" }
           python -m unittest discover -s automation/tests -v
+          if ($LASTEXITCODE) { throw "python unittest failed" }
 
       - name: Build non-admin helper.exe with PyInstaller
         shell: pwsh
@@ -145,15 +151,24 @@ jobs:
             --add-data "$repo\app\src\main\notify_toast.ps1;app\src\main" `
             --add-data "$repo\app\src\renderer\assets\tray.png;app\src\renderer\assets" `
             --collect-data rapidocr `
+            --collect-all onnxruntime `
             --distpath build\pyi\dist --workpath build\pyi\work --specpath build\pyi scripts\helper_entry.py
           if ($LASTEXITCODE) { throw "PyInstaller build failed" }
 
           Move-Item build\pyi\dist\helper build\resources\bot
 
+          if (-not (Test-Path 'build\resources\bot\_internal\onnxruntime')) {
+            throw "onnxruntime was not bundled into build\resources\bot\_internal\onnxruntime"
+          }
+
           foreach ($sub in 'coffee', 'combat', 'hilbert', 'gambit') {
             & build\resources\bot\helper.exe $sub --help | Out-Null
             if ($LASTEXITCODE) { throw "helper.exe $sub --help failed" }
           }
+
+          Write-Host "Running packaged helper.exe OCR self-test (hilbert --self-test)..."
+          & build\resources\bot\helper.exe hilbert --self-test
+          if ($LASTEXITCODE) { throw "helper.exe hilbert --self-test failed (OCR / onnxruntime broken)" }
 
       - name: Build non-admin Windows installer (NSIS)
         shell: pwsh
