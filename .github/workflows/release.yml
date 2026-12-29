@@ -225,7 +225,7 @@ jobs:
             '',
             '### Highlights',
             '- **Zero UAC prompts for automation**: Replaced elevated PowerShell `-Verb RunAs` helper launches with direct unprivileged spawning (`helper-process.js`) and an explicit `asInvoker` manifest on `helper.exe`, `Silver Palace Bureau.exe`, and `Silver-Palace-Bureau-Setup.exe`.',
-            '- **Per-user NSIS installer & updater**: Configured `requestedExecutionLevel: "asInvoker"` and `allowElevation: false` with install-directory writability checks before silent updates.',
+            '- **Per-user NSIS installer & fork-only update banner**: Configured `requestedExecutionLevel: "asInvoker"` and `allowElevation: false`; checks `chemix444/silver-palace-bureau` for newer releases and opens the GitHub release page directly with a Download button (no PowerShell update helper).',
             '- **Non-admin game folder & launcher handling**: Direct launcher spawn with graceful fallback, real Windows NTFS ACL write-permission checks in Settings, and clear non-admin folder guidance.',
             '- **Windows UIPI diagnostics**: Zero-handle UIPI detection across Combat Assist, Hilbert''s Hotel, Coffeehouse, and Scarlet Gambit so elevated-game input blocks pause cleanly with localized guidance.',
             ('- **Prebuilt mods & assets**: Bundled from upstream `{0}` (Silver Palace `1.0.1.21`).' -f $env:UPSTREAM_TAG),
