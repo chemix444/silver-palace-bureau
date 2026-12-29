@@ -11,7 +11,7 @@ const release = { tag_name:"v1.10.0", assets:["Setup.exe","portable.zip"].map(su
 test("only stable installer upgrades from this repository", () => {
   const {file} = offer(release,"1.9.9");
   assert.equal(file.name, "Silver-Palace-Bureau-Setup.exe");
-  assert.equal(file.url,"https://github.com/MurasakiYou/silver-palace-bureau/releases/download/v1.10.0/" + file.name);
+  assert.equal(file.url,"https://github.com/chemix444/silver-palace-bureau/releases/download/v1.10.0/" + file.name);
   assert.equal(offer({...release,assets:release.assets.slice(1)},"1.9.9").file,null);
   for (const tag_name of ["v1.9.9","v1.9.8","v2.0.0-beta","v2.0.0/other"]) {
     assert.equal(offer({tag_name},"1.9.9"),null);

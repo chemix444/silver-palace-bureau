@@ -17,7 +17,7 @@ const hilbertBot = require("./hilbert-bot");
 const gambitBot = require("./gambit-bot");
 const { createBgMute, gameFocused } = require("./bg-mute");
 
-const REPO = "MurasakiYou/silver-palace-bureau";
+const REPO = "chemix444/silver-palace-bureau";
 const ROOT = path.join(__dirname, "..", "..");
 const PAGE = path.join(ROOT, "src", "renderer", "index.html");
 const PRELOAD = path.join(ROOT, "src", "preload", "preload.js");
