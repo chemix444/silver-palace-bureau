@@ -100,34 +100,9 @@ function syncBanners() {
   const list = [];
   if (!nativeState.gameFound) list.push(banner(t("Silver Palace was not found. Choose its folder in Settings."), t("Choose folder"), chooseGameDir, "err"));
   if (updateState.available) {
-    const { latest, phase, percent, bytes, file } = updateState;
-    const loading = phase === "download" || phase === "preparing";
-    const failed = phase === "failed";
-    const mb = n => (n / 1e6).toFixed(1);
-    const message = phase === "download" ? t("Downloading") + " · " + percent + "%" +
-      " (" + mb(bytes) + " / " + mb(file.size) + " MB)"
-      : phase === "preparing" ? t("Verifying and preparing…")
-      : phase === "busy" ? t("Close the game and stop helpers first.")
-      : failed ? t(updateState.error || "Update failed. Try again or download manually.")
-      : t("Update ready");
-    const box = banner("v" + latest + " · " + message,
-      loading ? "" : !file ? t("Download") : failed ? t("Retry") : t("Update & restart"),
-      () => file ? api.applyUpdate() : api.open("release"), failed ? "err" : "");
+    const box = banner("v" + updateState.latest + " · " + t("Update ready"), t("Download"), () => api.open("release"));
     box.classList.add("upgrade");
     box.setAttribute("role", "status");
-    if (loading) {
-      const bar = document.createElement("progress");
-      bar.max = 100;
-      if (phase === "download") bar.value = percent;
-      box.append(bar);
-    }
-    if (failed) {
-      const link = document.createElement("button");
-      link.className = "flat";
-      link.textContent = t("Download");
-      link.onclick = () => api.open("release");
-      box.append(link);
-    }
     list.unshift(box);
   }
   $("banners").replaceChildren(...list);

@@ -280,7 +280,6 @@ async function chooseLauncher() {
 }
 
 async function launchSession(kind, opts) {
-  if (updating) return { ok:false, error:"Update in progress" };
   if (!modSession) return { ok: false, error: "The Bureau is still starting." };
   if (modSession.gameDir && modSession.phase === "idle" && !isLauncher(modSession.launcherExe)) {
     open("launch");
@@ -298,37 +297,9 @@ async function launchSession(kind, opts) {
 
 // ---------- updates ----------
 const updater = require("./updater");
-let updating = false;
-let failedUpdate = process.argv.includes("--update-failed");
 function showUpdate(changes) {
   Object.assign(update, changes);
   if (alive()) win.webContents.send("bureau:update", update);
-}
-async function applyUpdate() {
-  if (updating || !update.file || !app.isPackaged || quitting) return;
-  updating = true;
-  const busy = async () => await nativeMods.checkGameRunning() || modSession.phase !== "idle" ||
-    coffee.state().running || combat.state().running || hilbert.busy() || gambit.busy() || quitting;
-  try {
-    if (await busy()) return showUpdate({ phase:"busy" });
-    showUpdate({ phase:"download", percent:0, bytes:0, error:"" });
-    const language = settings.data.language || (/^zh/i.test(app.getLocale()) ? "zh" : "en");
-    const started = await updater.prepare(update.file, {
-      exe:process.execPath, latest:update.latest, language, logFile:LOG_FILE
-    }, (percent, bytes) => {
-      showUpdate({ phase:percent === 100 ? "preparing" : "download", percent, bytes });
-      if (alive()) win.setProgressBar(percent / 100);
-    }, busy);
-    if (!started) return showUpdate({ phase:"busy" });
-    quitting = true;
-    app.quit();
-  } catch (e) {
-    log("Update failed: " + e.message);
-    showUpdate({ phase:"failed", error: e.message === updater.UPDATER_DIR_DENIED ? updater.UPDATER_DIR_DENIED : "" });
-  } finally {
-    if (alive()) win.setProgressBar(-1);
-    updating = false;
-  }
 }
 async function checkForUpdate() {
   if (!settings.data.checkUpdates) return;
@@ -339,13 +310,9 @@ async function checkForUpdate() {
     });
     if (!res.ok) return;
     const json = await res.json();
-    if (updating || !settings.data.checkUpdates) return;
+    if (!settings.data.checkUpdates) return;
     const next = updater.offer(json, app.getVersion());
-    if (next) {
-      if (!app.isPackaged) next.file = null;
-      showUpdate({ ...next, phase:failedUpdate ? "failed" : "ready" });
-      failedUpdate = false;
-    }
+    if (next) showUpdate(next);
   } catch (e) {
     debug(`update check failed: ${e.message}`);
   }
@@ -593,7 +560,6 @@ function wireIpc() {
     if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!enable, args: LOGIN_ARGS });
     return autoStartState();
   });
-  ipcMain.handle("bureau:apply-update", applyUpdate);
   ipcMain.handle("bureau:get-update", () => update);
   ipcMain.handle("bureau:copy-mcp", () => { clipboard.writeText(mcpConfig()); return true; });
   ipcMain.handle("bureau:open", (_e, what) => {

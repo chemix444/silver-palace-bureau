@@ -299,35 +299,13 @@ test("createWinDirWritable checks real Windows NTFS FILE_ADD_FILE permission and
   assert.deepEqual(closed, [42]);
 });
 
-test("updater.prepare refuses in-place update when install directory is not writable", async (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "bureau-upd-"));
-  t.after(() => {
-    try { fs.chmodSync(root, 0o755); } catch {}
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-
-  const file = { name: "Silver-Palace-Bureau-Setup.exe", size: 4, hash: sha("test"), url: "https://example.invalid/setup.exe" };
-  const details = { exe: path.join(root, "Silver Palace Bureau.exe"), latest: "2.0.0", language: "en", logFile: path.join(root, "bureau.log") };
-
-  assert.equal(isDirWritable(root), true);
-
-  // Injected non-writable check aborts immediately before any download
-  let progressCalled = false;
-  await assert.rejects(
-    () => updater.prepare(file, details, () => { progressCalled = true; }, async () => false, { checkWritable: () => false }),
-    (err) => err.message === UPDATER_DIR_DENIED
-  );
-  assert.equal(progressCalled, false);
-
-  if (typeof process.getuid === "function" && process.getuid() !== 0) {
-    fs.chmodSync(root, 0o555);
-    assert.equal(isDirWritable(root), false);
-    await assert.rejects(
-      () => updater.prepare(file, details, () => { progressCalled = true; }, async () => false),
-      (err) => err.message === UPDATER_DIR_DENIED
-    );
-    assert.equal(progressCalled, false);
-  }
+test("updater only links to fork GitHub releases and ships no PowerShell update helper", () => {
+  const res = updater.offer({ tag_name: "v2.0.0", draft: false, prerelease: false }, "1.5.9");
+  assert.equal(res.url, "https://github.com/chemix444/silver-palace-bureau/releases/tag/v2.0.0");
+  assert.equal("file" in res, false);
+  assert.equal(fs.existsSync(path.join(APP_DIR, "src", "main", "install-update.ps1")), false);
+  const updaterSrc = fs.readFileSync(path.join(APP_DIR, "src", "main", "updater.js"), "utf8");
+  assert.doesNotMatch(updaterSrc, /powershell\.exe|CreateProcessW|install-update\.ps1/i);
 });
 
 test("static regression: package.json, app/src/, and i18n enforce zero elevation and translate all non-admin strings", () => {
@@ -342,6 +320,7 @@ test("static regression: package.json, app/src/, and i18n enforce zero elevation
   const updaterSrc = fs.readFileSync(path.join(APP_DIR, "src", "main", "updater.js"), "utf8");
   assert.match(mainSrc, /const REPO = "chemix444\/silver-palace-bureau";/);
   assert.match(updaterSrc, /const repo = "chemix444\/silver-palace-bureau";/);
+  assert.doesNotMatch(mainSrc, /applyUpdate|bureau:apply-update/);
 
   // elevated.js must be removed
   assert.equal(fs.existsSync(path.join(APP_DIR, "src", "main", "elevated.js")), false);
