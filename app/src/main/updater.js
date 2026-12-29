@@ -76,7 +76,14 @@ function launch({ shell, command, cwd, flags }) {
   return { exited: () => wait(handle, 0) === 0, close: () => close(handle) };
 }
 
-async function prepare(file, details, progress, busy) {
+const { UPDATER_DIR_DENIED, isDirWritable } = require("./fs-errors");
+
+async function prepare(file, details, progress, busy, opts = {}) {
+  const checkWritable = opts.checkWritable || isDirWritable;
+  const installDir = details && details.exe ? path.dirname(details.exe) : "";
+  if (!installDir || !checkWritable(installDir)) {
+    throw new Error(UPDATER_DIR_DENIED);
+  }
   const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "bureau-update-"));
   let child, committed = false;
   try {
@@ -103,4 +110,4 @@ async function prepare(file, details, progress, busy) {
     }
   }
 }
-module.exports = { offer, download, handoff, prepare };
+module.exports = { offer, download, handoff, prepare, UPDATER_DIR_DENIED };

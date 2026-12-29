@@ -8,9 +8,12 @@ import time
 
 from . import inputs, window
 
-user32 = ctypes.WinDLL("user32")
-user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
-user32.GetAsyncKeyState.restype = ctypes.c_short
+if hasattr(ctypes, "WinDLL"):
+    user32 = ctypes.WinDLL("user32")
+    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    user32.GetAsyncKeyState.restype = ctypes.c_short
+else:
+    user32 = window._UnavailableDLL("user32")
 
 HOTKEY_VK = {f"f{i}": 0x6F + i for i in range(1, 13)} | {"pause": 0x13, "scrolllock": 0x91}
 log = logging.getLogger("sp")
@@ -64,7 +67,7 @@ def add_common_args(p: argparse.ArgumentParser):
     g.add_argument("--start-enabled", action="store_true", help="start running instead of paused (tests)")
     g.add_argument("--max-steps", type=int, help="exit after this many steps")
     g.add_argument("--max-minutes", type=float, help="exit after this many minutes")
-    g.add_argument("--stop-file", help="exit when this file appears (lets the Bureau stop an elevated task)")
+    g.add_argument("--stop-file", help="exit cleanly when this file appears")
     g.add_argument("-v", "--verbose", action="store_true")
     return p
 
@@ -74,13 +77,12 @@ def run(step, args, interval=0.8, jitter=0.2):
                         format="%(asctime)s %(levelname).1s %(message)s", datefmt="%H:%M:%S")
     if args.no_game and not args.dry_run:
         raise SystemExit("--no-game is only allowed with --dry-run")
-    if not args.dry_run and not ctypes.windll.shell32.IsUserAnAdmin():
-        log.warning("Not elevated. If the game runs as admin, Windows will drop input: use an admin terminal.")
 
     ctx, keys = Ctx(args.dry_run), _Hotkeys(args.toggle, args.quit)
     enabled = args.start_enabled
     deadline = time.monotonic() + args.max_minutes * 60 if args.max_minutes else None
     next_step, last_find = 0.0, 0.0
+    uipi_warned_hwnd = None
     log.info("%s: %s start/pause, %s quit. Acts only while the game window is focused.",
              "DRY RUN" if args.dry_run else "LIVE", args.toggle.upper(), args.quit.upper())
     log.info("Paused." if not enabled else "Running.")
@@ -103,6 +105,9 @@ def run(step, args, interval=0.8, jitter=0.2):
         now = time.monotonic()
         if not args.no_game and (not window.is_valid(ctx.hwnd) or now - last_find > 5):
             ctx.hwnd, last_find = window.find_game_window(), now
+            if ctx.hwnd and not args.dry_run and ctx.hwnd != uipi_warned_hwnd and window.is_uipi_blocked(ctx.hwnd) is True:
+                uipi_warned_hwnd = ctx.hwnd
+                log.warning(window.UIPI_PAUSE_REASON)
         focused = args.no_game or window.is_foreground(ctx.hwnd)
 
         if enabled and focused and now >= next_step:

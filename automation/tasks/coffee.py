@@ -2,7 +2,7 @@
 
   python -m automation.tasks.coffee --build-templates VIDEO   # cut templates from a capture of the mini-game
   python -m automation.tasks.coffee --replay VIDEO            # offline self-check of the screen reader
-  python -m automation.tasks.coffee --start-enabled --floor 0 # live (run elevated, like the game)
+  python -m automation.tasks.coffee --start-enabled --floor 0 # live (runs without admin)
 
 From anywhere in the game: travels to the Coffeehouse, plays Peak Service and claims each run's chests
 until Free Time is down to --floor, then exits on the Coffeehouse menu.
@@ -10,6 +10,7 @@ Design and screen facts: docs/coffeehouse-notes.md. All coordinates are in 2560x
 """
 import argparse
 import ctypes
+import json
 import logging
 import random
 import re
@@ -24,6 +25,8 @@ import numpy as np
 
 from automation.tasks import cafe_zh as zh
 from automation.core import capture, inputs, runner, window
+from automation.core.inputs import InputBlockedError
+from automation.core.window import UIPI_PAUSE_REASON
 
 # coffee-bot.exe (PyInstaller) unpacks the templates next to its code
 TPL_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1])) / "templates"
@@ -949,6 +952,16 @@ def replay(video):
     return seq
 
 
+def _write_status(uipi_blocked: bool, detail: str = "") -> None:
+    try:
+        (LOG_DIR / "status.json").write_text(
+            json.dumps({"uipiBlocked": bool(uipi_blocked), "detail": detail}),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
 def refuse(why):
     log.info("exit: %s", why)  # the Bureau shows the last log line
     raise SystemExit(why)
@@ -974,6 +987,7 @@ def main(argv=None):
     if args.replay:
         load_templates()
         return replay(args.replay)
+    _write_status(False)
     hwnd = window.find_game_window()
     if not hwnd:
         refuse("Silver Palace window not found")
@@ -981,6 +995,9 @@ def main(argv=None):
     if h < 1 or abs(w / h - 16 / 9) > 0.01:
         log.info("game window is %dx%d", w, h)
         refuse("Set the game to a 16:9 window or full screen")
+    if not args.dry_run and window.is_uipi_blocked(hwnd) is True:
+        _write_status(True, UIPI_PAUSE_REASON)
+        refuse(UIPI_PAUSE_REASON)
     # Request focus immediately and retry once after loading if Windows denied activation.
     focused = args.dry_run or window.focus(hwnd)
     load_templates()
@@ -1001,6 +1018,9 @@ def main(argv=None):
     bot = Bot(ctx, Screen(hwnd), args.floor, args.lead, args.pace, args.stop_file)
     try:
         runner.run(bot.step, args, interval=0.05, jitter=0.0)
+    except InputBlockedError:
+        _write_status(True, UIPI_PAUSE_REASON)
+        refuse(UIPI_PAUSE_REASON)
     except SystemExit as e:
         log.info("exit: %s", e)  # the log is all a routine leaves behind
         raise
@@ -1011,7 +1031,10 @@ def main(argv=None):
     finally:
         if not args.dry_run:
             for k in ("space", "w"):
-                inputs.key_up(k)
+                try:
+                    inputs.key_up(k)
+                except OSError:
+                    pass
 
 
 if __name__ == "__main__":

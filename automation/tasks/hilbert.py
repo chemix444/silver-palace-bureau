@@ -46,6 +46,8 @@ import cv2
 import numpy as np
 
 from automation.core import capture, inputs, window
+from automation.core.inputs import InputBlockedError
+from automation.core.window import UIPI_PAUSE_REASON
 from automation.tasks.combat import (
     KeyEdge,
     PromptDetector,
@@ -179,7 +181,7 @@ def _notify_toast(title: str, message: str) -> None:
     script = BASE / "app/src/main/notify_toast.ps1"
     if not script.is_file():
         return
-    ps = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    ps = str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe")
     try:
         subprocess.Popen(
             [
@@ -318,6 +320,8 @@ class HilbertRunner:
         self._redeem_topup = False   # the last Claim opened the Vitality top-up (not enough Vitality)
         self._redeem_search_since = 0.0
         self._near_checkout_until = 0.
+        self.uipi_blocked = False
+        self._uipi_hwnd = 0
 
     def _release_all(self) -> None:
         if self._w_held:
@@ -394,6 +398,7 @@ class HilbertRunner:
         payload = {
             "phase": self.phase,
             "detail": self.detail,
+            "uipiBlocked": self.uipi_blocked,
             "roomsCleared": self.rooms_cleared,
             "parries": self.parries,
             "dodges": self.dodges,
@@ -1556,12 +1561,27 @@ class HilbertRunner:
     def _priority_guard(done):
         # The OCR call itself can stall for tens of seconds at idle priority. Do not
         # rely on the next capture tick to notice a demotion. Never raise above normal.
-        kernel = ctypes.windll.kernel32
+        if not hasattr(ctypes, "WinDLL"):
+            return
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetPriorityClass.argtypes = [wintypes.HANDLE]
+        kernel.GetPriorityClass.restype = wintypes.DWORD
+        kernel.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel.SetPriorityClass.restype = wintypes.BOOL
         proc = ctypes.c_void_p(-1)
         while not done.is_set():
             if kernel.GetPriorityClass(proc) == 0x40 and kernel.SetPriorityClass(proc, 0x20):
                 logging.info("hotel worker restored from idle to normal")
             done.wait(1.0)
+
+    def _pause_uipi(self, hwnd: int) -> None:
+        changed = not self.uipi_blocked or self.detail != UIPI_PAUSE_REASON
+        self.uipi_blocked = True
+        self._uipi_hwnd = hwnd
+        self._release_all()
+        if changed:
+            logging.warning("paused (Windows UIPI): %s", UIPI_PAUSE_REASON)
+        self._write_status("paused", UIPI_PAUSE_REASON, force=changed)
 
     def run(self) -> str:
         logging.info(
@@ -1598,10 +1618,20 @@ class HilbertRunner:
 
                 hwnd = window.find_game_window()
                 if not hwnd:
+                    self.uipi_blocked = False
+                    self._uipi_hwnd = 0
                     self._release_all()
                     self._write_status("waiting", "Waiting for Silver Palace")
                     time.sleep(0.5)
                     continue
+
+                if not self.dry_run and (hwnd != self._uipi_hwnd or self.uipi_blocked):
+                    if window.is_uipi_blocked(hwnd) is True:
+                        self._pause_uipi(hwnd)
+                        time.sleep(0.4)
+                        continue
+                    self.uipi_blocked = False
+                    self._uipi_hwnd = hwnd
 
                 if focus_pending:
                     focus_pending = False
@@ -1641,7 +1671,12 @@ class HilbertRunner:
                         self._write_status("paused", "Refocus Silver Palace to navigate")
                         time.sleep(0.3)
                         continue
-                    done = self._bg_tick(hwnd, rect, frame)
+                    try:
+                        done = self._bg_tick(hwnd, rect, frame)
+                    except InputBlockedError:
+                        self._pause_uipi(hwnd)
+                        time.sleep(0.4)
+                        continue
                     if done:
                         exit_reason = done
                         break
@@ -1676,22 +1711,27 @@ class HilbertRunner:
                 if obs.state == "shop" and self._shop_changed(hwnd, rect, frame):
                     continue
                 self._note_state(obs, frame)
-                if cursor_vis and not obs.menu and obs.state != "battle":  # no clicks mid-fight (19:04:46..52)
-                    self._recapture_cursor(rect)
-                if VK_INSERT in pressed:
-                    self._save_snap(f"manual_{obs.state}", frame, obs)
+                try:
+                    if cursor_vis and not obs.menu and obs.state != "battle":  # no clicks mid-fight (19:04:46..52)
+                        self._recapture_cursor(rect)
+                    if VK_INSERT in pressed:
+                        self._save_snap(f"manual_{obs.state}", frame, obs)
 
-                if obs.state == "battle":
-                    self._write_status("fighting", obs.detail)
-                    ok = self._run_battle_slice(hwnd, rect, duration_s=1.15)
-                    if not ok:
-                        exit_reason = "stopped-in-battle"
-                        break
-                else:
-                    done = self._act_on_observation(obs, hwnd, rect)
-                    if done:
-                        exit_reason = done
-                        break
+                    if obs.state == "battle":
+                        self._write_status("fighting", obs.detail)
+                        ok = self._run_battle_slice(hwnd, rect, duration_s=1.15)
+                        if not ok:
+                            exit_reason = "stopped-in-battle"
+                            break
+                    else:
+                        done = self._act_on_observation(obs, hwnd, rect)
+                        if done:
+                            exit_reason = done
+                            break
+                except InputBlockedError:
+                    self._pause_uipi(hwnd)
+                    time.sleep(0.4)
+                    continue
 
                 steps += 1
                 if self.max_steps and steps >= self.max_steps:

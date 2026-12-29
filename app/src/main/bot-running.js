@@ -2,9 +2,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-// Launchers write pid.txt after Start-Process returns. A later process with the
-// same numeric ID cannot be that runner. Query only process times, even for
-// elevated bots where the usual zero-signal check can return EPERM.
+// Helpers write pid.txt right after spawning. A later process reusing the same
+// numeric ID cannot be that helper. Query only process times with minimal access
+// rights (PROCESS_QUERY_LIMITED_INFORMATION), requiring no elevated privileges.
 function windowsStartTime() {
   const kernel = require("koffi").load("kernel32.dll");
   const open = kernel.func("void * __stdcall OpenProcess(uint32_t, int, uint32_t)");

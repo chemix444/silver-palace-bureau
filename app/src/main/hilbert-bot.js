@@ -1,13 +1,13 @@
-// Start/stop the Hilbert's Hotel runner (`helper.exe hilbert`, automation/tasks/hilbert.py), elevated like the game
-// (elevated.js). Stops through a flag file so LMB and W are always released.
+// Start/stop the Hilbert's Hotel runner (`helper.exe hilbert`, automation/tasks/hilbert.py) without elevation
+// (helper-process.js). Stops through a flag file so LMB and W are always released.
 "use strict";
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { startElevated } = require("./elevated");
+const { startHelper } = require("./helper-process");
 
-// elevate: elevated.startElevated, replaceable in tests.
-module.exports = function hilbertBot(botDir, stateDir, log = () => {}, elevate = startElevated) {
+// launch: helper-process.startHelper, replaceable in tests.
+module.exports = function hilbertBot(botDir, stateDir, log = () => {}, launch = startHelper) {
   const dir = path.join(stateDir, "hilbert");
   const exe = path.join(botDir, "helper.exe");
   const pidFile = path.join(dir, "pid.txt");
@@ -17,7 +17,7 @@ module.exports = function hilbertBot(botDir, stateDir, log = () => {}, elevate =
   const logFile = path.join(dir, "hilbert.log");
 
   const running = require("./bot-running")(dir);
-  // From the click until the launcher answers (UAC prompt, then pid.txt): Combat Assist must not restart meanwhile.
+  // From the click until the process spawns and pid.txt is written: Combat Assist must not restart meanwhile.
   let starting = false;
 
   function readStatus() {
@@ -70,6 +70,7 @@ module.exports = function hilbertBot(botDir, stateDir, log = () => {}, elevate =
       stopping: isRunning && fs.existsSync(stopFile),
       phase: s ? s.phase : "off",
       detail: s ? (s.detail || "") : "",
+      uipiBlocked: !!(s && s.uipiBlocked),
       enemies,
       bossHealth: fighting && Number.isInteger(s.bossHealth) && s.bossHealth >= 0 && s.bossHealth <= 100 ? s.bossHealth : null,
       stalled: enemies !== null && s.stalled === true,
@@ -99,9 +100,9 @@ module.exports = function hilbertBot(botDir, stateDir, log = () => {}, elevate =
     if (opts.autoShop === false) args.push("--skip-shop");
     if (opts.spendVitality === true) args.push("--spend-vitality");
     starting = true;
-    return elevate(exe, args, (m) => log(`hilbert runner ${m}`)).then((pid) => {
+    return launch(exe, args, (m) => log(`hilbert runner ${m}`)).then((pid) => {
       starting = false;
-      if (!pid) return { ...state(), error: "Could not start Hilbert's Hotel (Windows permission prompt declined?)" };
+      if (!pid) return { ...state(), error: "Could not start Hilbert's Hotel." };
       fs.writeFileSync(pidFile, String(pid));
       log(`hilbert runner started (pid=${pid}, spendVitality=${opts.spendVitality === true})`);
       return state();

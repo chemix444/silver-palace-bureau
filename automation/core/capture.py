@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import logging
 
 import numpy as np
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+from .window import ERROR_ACCESS_DENIED, UIPI_PAUSE_REASON, _UnavailableDLL, _last_error, _set_last_error
+
+log = logging.getLogger("sp")
 
 SRCCOPY = 0x00CC0020
 DIB_RGB_COLORS = 0
@@ -36,27 +38,33 @@ class BITMAPINFO(ctypes.Structure):
     _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
 
 
-user32.GetDC.argtypes = [wintypes.HWND]
-user32.GetDC.restype = wintypes.HDC
-user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
-user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
-user32.PrintWindow.restype = wintypes.BOOL
-gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
-gdi32.CreateCompatibleDC.restype = wintypes.HDC
-gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
-gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
-gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
-gdi32.SelectObject.restype = wintypes.HGDIOBJ
-gdi32.BitBlt.argtypes = [
-    wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-    wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD,
-]
-gdi32.GetDIBits.argtypes = [
-    wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT,
-    ctypes.c_void_p, ctypes.POINTER(BITMAPINFO), wintypes.UINT,
-]
-gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
-gdi32.DeleteDC.argtypes = [wintypes.HDC]
+if hasattr(ctypes, "WinDLL"):
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    user32.GetDC.argtypes = [wintypes.HWND]
+    user32.GetDC.restype = wintypes.HDC
+    user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
+    user32.PrintWindow.restype = wintypes.BOOL
+    gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+    gdi32.CreateCompatibleDC.restype = wintypes.HDC
+    gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+    gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+    gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    gdi32.BitBlt.argtypes = [
+        wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD,
+    ]
+    gdi32.GetDIBits.argtypes = [
+        wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT,
+        ctypes.c_void_p, ctypes.POINTER(BITMAPINFO), wintypes.UINT,
+    ]
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi32.DeleteDC.argtypes = [wintypes.HDC]
+else:
+    user32 = _UnavailableDLL("user32")
+    gdi32 = _UnavailableDLL("gdi32")
 
 
 def capture_screen_bgr(x: int, y: int, w: int, h: int) -> np.ndarray | None:
@@ -112,6 +120,7 @@ class WindowRoiCapture:
         self._hdc_roi = None
         self._hbmp_roi = None
         self._old_roi = None
+        self._uipi_logged_hwnd = 0
 
     def close(self) -> None:
         if self._hdc_roi:
@@ -136,22 +145,22 @@ class WindowRoiCapture:
         if self._hwnd == hwnd and self._size == (w, h) and self._roi_size == (rw, rh):
             return True
         self.close()
-        hdc_w = user32.GetDC(hwnd)
-        if not hdc_w:
+        hdc_screen = user32.GetDC(None)
+        if not hdc_screen:
             return False
         try:
-            self._hdc_full = gdi32.CreateCompatibleDC(hdc_w)
-            self._hbmp_full = gdi32.CreateCompatibleBitmap(hdc_w, w, h)
+            self._hdc_full = gdi32.CreateCompatibleDC(hdc_screen)
+            self._hbmp_full = gdi32.CreateCompatibleBitmap(hdc_screen, w, h)
             self._old_full = gdi32.SelectObject(self._hdc_full, self._hbmp_full)
-            self._hdc_roi = gdi32.CreateCompatibleDC(hdc_w)
-            self._hbmp_roi = gdi32.CreateCompatibleBitmap(hdc_w, rw, rh)
+            self._hdc_roi = gdi32.CreateCompatibleDC(hdc_screen)
+            self._hbmp_roi = gdi32.CreateCompatibleBitmap(hdc_screen, rw, rh)
             self._old_roi = gdi32.SelectObject(self._hdc_roi, self._hbmp_roi)
             self._hwnd = hwnd
             self._size = (w, h)
             self._roi_size = (rw, rh)
             return True
         finally:
-            user32.ReleaseDC(hwnd, hdc_w)
+            user32.ReleaseDC(None, hdc_screen)
 
     def capture_roi_bgr(
         self, hwnd: int, client_w: int, client_h: int, rx: int, ry: int, rw: int, rh: int
@@ -160,8 +169,12 @@ class WindowRoiCapture:
             return None
         if not self._ensure(hwnd, client_w, client_h, rw, rh):
             return None
+        _set_last_error(0)
         ok = user32.PrintWindow(hwnd, self._hdc_full, PW_CLIENTONLY | PW_RENDERFULLCONTENT)
         if not ok:
+            if _last_error() == ERROR_ACCESS_DENIED and self._uipi_logged_hwnd != hwnd:
+                self._uipi_logged_hwnd = hwnd
+                log.warning("PrintWindow denied (Windows UIPI): %s", UIPI_PAUSE_REASON)
             return None
         if not gdi32.BitBlt(self._hdc_roi, 0, 0, rw, rh, self._hdc_full, rx, ry, SRCCOPY):
             return None

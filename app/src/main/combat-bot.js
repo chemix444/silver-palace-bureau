@@ -1,14 +1,15 @@
 // Combat Assist (`helper.exe combat`, automation/tasks/combat.py): holds Basic Attack while a Casual Mode fight is on
 // and answers Parry / Dodge prompts. Off by default; once switched on, the Bureau starts it with the game.
-// Started elevated like the game (elevated.js); stops through a flag file so LMB is always released.
+// Started unprivileged (helper-process.js); stops through a flag file so LMB is always released.
 // ON/OFF without restarting: <state>/combat/desired.txt (`on` / `off`), which F9 in game rewrites too.
 "use strict";
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { startElevated } = require("./elevated");
+const { startHelper } = require("./helper-process");
 
-module.exports = function combatBot(botDir, stateDir, log = () => {}) {
+// launch: helper-process.startHelper, replaceable in tests.
+module.exports = function combatBot(botDir, stateDir, log = () => {}, launch = startHelper) {
   const dir = path.join(stateDir, "combat");
   const exe = path.join(botDir, "helper.exe");
   const pidFile = path.join(dir, "pid.txt");
@@ -47,6 +48,7 @@ module.exports = function combatBot(botDir, stateDir, log = () => {}) {
       parries: st ? (st.parries || 0) : 0,
       dodges: st ? (st.dodges || 0) : 0,
       pauseReason: st ? (st.pauseReason || "") : "",
+      uipiBlocked: !!(st && st.uipiBlocked),
       last: lastLine(),
       logDir: dir,
     };
@@ -74,8 +76,8 @@ module.exports = function combatBot(botDir, stateDir, log = () => {}) {
     if (opts.dodge === false) args.push("--no-dodge");
     if (opts.lock === false) args.push("--no-lock");
     if (opts.background === false) args.push("--no-background");
-    return startElevated(exe, args, (m) => log(`combat assist ${m}`)).then((pid) => {
-      if (!pid) return { ...state(), error: "Could not start Combat Assist (Windows permission prompt declined?)" };
+    return launch(exe, args, (m) => log(`combat assist ${m}`)).then((pid) => {
+      if (!pid) return { ...state(), error: "Could not start Combat Assist." };
       fs.writeFileSync(pidFile, String(pid));
       log(`combat assist started (pid=${pid})`);
       return state();
@@ -95,7 +97,7 @@ module.exports = function combatBot(botDir, stateDir, log = () => {}) {
 
   // Every second while the game runs (main.js): adopt an in-game F9 toggle into settings, stay out of
   // Hilbert's Hotel's way, and start Combat Assist when it should be ON but is not running (the game just
-  // started, Hilbert's Hotel finished, an option restart). A declined start waits 10 minutes.
+  // started, Hilbert's Hotel finished, an option restart). A failed start waits 10 minutes.
   const auto = { toggledAt: 0, nextTry: 0 };
   async function keep(s, save, { game, hilbert }, now = Date.now(), bot = { state, start }) {
     const st = bot.state();

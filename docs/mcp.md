@@ -41,7 +41,7 @@ installed. From a source checkout you can use `node app/src/mcp/server.js` inste
 | `set_mod` | `mod` (id), `enabled` (bool) | Saved: the mod loads the next time the user presses Play in the Bureau. |
 | `exploration_left` | `district` (optional) | Chests, Lost Packages and open mini-games left per district, as last counted in game. |
 | `gift_guide` | `character`, `language` (`en`/`zh`), both optional | Each character's favourite gifts with Trust and Curio Exchange price. |
-| `coffee_bot` | `action` (`start`/`stop`/`status`), `floor` | Starts or stops the Coffeehouse bot. Starting shows a Windows permission prompt on the PC. |
+| `coffee_bot` | `action` (`start`/`stop`/`status`), `floor` | Starts or stops the Coffeehouse bot without administrator prompts (restart the game without administrator rights if Windows UIPI blocks input). |
 
 Mod ids: `chestMarkers` (exploration markers), `coreMarker` (puzzle item markers), `safeCode`, `nativeSubtitles`,
 `hideUid`, `cameraUnlock`, `solidCharacters`, `muninHair` (short ponytail), `muninCurl` (no front curl).

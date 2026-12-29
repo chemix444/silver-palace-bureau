@@ -30,7 +30,14 @@ foreach ($f in 'combat\rmb.png', 'combat\shift.png', 'combat\hud_casual.png', 'c
 }
 & .venv\Scripts\python.exe -c "from rapidocr import RapidOCR; RapidOCR()"  # fetches the OCR models before bundling
 if ($LASTEXITCODE) { throw 'RapidOCR failed' }
+$helperManifest = Join-Path $repo 'scripts\helper.manifest'
+if (-not (Test-Path $helperManifest)) { throw "scripts\helper.manifest is missing" }
+$manifestText = Get-Content $helperManifest -Raw
+if ($manifestText -notmatch 'level="asInvoker"' -or $manifestText -match 'requireAdministrator|highestAvailable|uiAccess="true"') {
+  throw "scripts\helper.manifest must declare asInvoker with uiAccess=false"
+}
 & .venv\Scripts\pyinstaller.exe --noconfirm --clean --log-level WARN --onedir --name helper `
+  --manifest $helperManifest `
   --paths $repo --add-data "$repo\automation\templates;templates" --add-data "$repo\assets;assets" --add-data "$repo\automation\gambit\*.lua;automation\gambit" `
   --add-data "$repo\app\src\main\notify_toast.ps1;app\src\main" `
   --add-data "$repo\app\src\renderer\assets\tray.png;app\src\renderer\assets" --collect-data rapidocr `

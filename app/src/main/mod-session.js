@@ -75,13 +75,52 @@ const POWERSHELL = path.join(process.env.SystemRoot || "C:\\Windows", "System32"
 // cmdlets (Get-FileHash in session_cleanup.ps1). Without the variable every child powershell.exe uses its default.
 delete process.env.PSModulePath;
 
-function defaultSpawnLauncher(exe) {
-  // Start-Process goes through ShellExecute, so a launcher that needs elevation gets its UAC prompt.
-  const q = (s) => `'${s.replace(/'/g, "''")}'`;
+const { GAME_DIR_DENIED, isPermissionError } = require("./fs-errors");
+
+function isElevationRequired(err) {
+  if (!err) return false;
+  return err.code === "EACCES" || err.errno === 740 || err.errno === -740 || /elevation/i.test(String(err.message || ""));
+}
+
+async function openWithShell(exe, openPath) {
+  const opener = openPath || ((p) => require("electron").shell.openPath(p));
+  const errMsg = await opener(exe);
+  if (errMsg) throw new Error(errMsg);
+}
+
+function defaultSpawnLauncher(exe, { spawnFn = spawn, openPath } = {}) {
+  // Spawn directly without PowerShell or elevation. Only if the third-party launcher's own
+  // manifest requires elevation (EACCES / Win32 ERROR_ELEVATION_REQUIRED 740), fall back to
+  // Electron's shell.openPath so Windows handles the launcher while the Bureau stays unprivileged.
   return new Promise((resolve, reject) => {
-    execFile(POWERSHELL, ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
-      `Start-Process -FilePath ${q(exe)} -WorkingDirectory ${q(path.dirname(exe))}`],
-    { windowsHide: true, timeout: 120000 }, (err, _out, stderr) => (err ? reject(new Error(String(stderr || err.message).trim())) : resolve()));
+    let settled = false;
+    const ok = () => { if (!settled) { settled = true; resolve(); } };
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      if (isElevationRequired(err)) {
+        openWithShell(exe, openPath).then(resolve, reject);
+      } else {
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    };
+    let child;
+    try {
+      child = spawnFn(exe, [], { cwd: path.dirname(exe), detached: true, stdio: "ignore" });
+    } catch (err) {
+      return fail(err);
+    }
+    if (!child) return fail(new Error("Could not start launcher process"));
+    if (typeof child.once === "function") {
+      child.once("error", fail);
+      child.once("spawn", () => {
+        try { if (typeof child.unref === "function") child.unref(); } catch {}
+        ok();
+      });
+    } else {
+      try { if (typeof child.unref === "function") child.unref(); } catch {}
+      ok();
+    }
   });
 }
 
@@ -372,8 +411,7 @@ class ModSession {
       for (const dst of wrappers) deploy(wrapperSrc, dst, wrapperHash); // last: the wrapper is what loads Everlight
     } catch (e) {
       await this._cleanup();
-      const admin = e.code === "EPERM" || e.code === "EACCES";
-      return this._fail(admin ? "Windows blocked writing to the game folder. Run the Bureau as administrator." : `Could not prepare the mods, game folder restored: ${e.message}`);
+      return this._fail(isPermissionError(e) ? GAME_DIR_DENIED : `Could not prepare the mods, game folder restored: ${e.message}`);
     }
     this.log(`mod-session: deployed ${files.length} file(s) for ${loadedModIds.join(", ")} with ${loaderDll}`);
     this.nativeMods.clearLiveFlags();
@@ -437,7 +475,9 @@ class ModSession {
         this._removeDeployed(st);
         break;
       } catch (e) {
-        if (attempt >= 5) return this._fail(`Could not restore the game folder (${e.message})`);
+        if (attempt >= 5) {
+          return this._fail(isPermissionError(e) ? GAME_DIR_DENIED : `Could not restore the game folder (${e.message})`);
+        }
         await sleep(this.retryDelayMs); // the game may still hold the wrapper DLL for a moment
       }
     }
@@ -556,7 +596,8 @@ class ModSession {
   _checkChksum() {
     const marker = path.join(this.binDir, "CHKSUM");
     if (!fs.existsSync(marker)) return;
-    try { fs.rmSync(marker, { force: true }); } catch (e) { this.log(`mod-session: could not remove CHKSUM (${e.message})`); }
+    try { fs.rmSync(marker, { force: true }); }
+    catch (e) { this.log(`mod-session: could not remove CHKSUM (${isPermissionError(e) ? GAME_DIR_DENIED : e.message})`); }
     if (this.chksumMismatch) return;
     this.chksumMismatch = true;
     this.log("mod-session: WARNING Everlight dropped a CHKSUM marker (removed)");
@@ -581,4 +622,4 @@ class ModSession {
   }
 }
 
-module.exports = { isLauncher, ModSession, EVERLIGHT, SEED_TRUSTED_EXE_SHA256, VALID_LOADERS, bureauSig, CLEANED };
+module.exports = { isLauncher, ModSession, EVERLIGHT, SEED_TRUSTED_EXE_SHA256, VALID_LOADERS, bureauSig, CLEANED, defaultSpawnLauncher };

@@ -108,7 +108,7 @@ function syncBanners() {
       " (" + mb(bytes) + " / " + mb(file.size) + " MB)"
       : phase === "preparing" ? t("Verifying and preparing…")
       : phase === "busy" ? t("Close the game and stop helpers first.")
-      : failed ? t("Update failed. Try again or download manually.")
+      : failed ? t(updateState.error || "Update failed. Try again or download manually.")
       : t("Update ready");
     const box = banner("v" + latest + " · " + message,
       loading ? "" : !file ? t("Download") : failed ? t("Retry") : t("Update & restart"),
@@ -198,6 +198,18 @@ function syncNativeMods() {
   syncSession();
 
   $("gameDirText").textContent = nativeState.gameDir || t("Looking for Silver Palace…");
+  const dirMsg = $("gameDirMsg");
+  if (nativeState.gameFound && nativeState.gameDirWritable === false) {
+    if (!dirMsg.textContent || dirMsg.dataset.readonly === "1") {
+      dirMsg.textContent = t("Cannot write to the game folder (it may be read-only or in Program Files). Move Silver Palace to a user-writable folder (e.g. C:\\Games), or grant your Windows account Write permission on the folder.");
+      dirMsg.className = "native-note err";
+      dirMsg.dataset.readonly = "1";
+    }
+  } else if (dirMsg.dataset.readonly === "1") {
+    dirMsg.textContent = "";
+    dirMsg.className = "native-note";
+    delete dirMsg.dataset.readonly;
+  }
   syncAbout();
   syncBanners();
 }
@@ -232,6 +244,7 @@ async function refreshNativeMods() {
 async function chooseGameDir() {
   if (!api) return;
   const res = await api.chooseGameDir();
+  delete $("gameDirMsg").dataset.readonly;
   $("gameDirMsg").textContent = res.error ? t(res.error) : "";
   $("gameDirMsg").className = res.error ? "native-note err" : "native-note";
   if (res.state) {
@@ -242,6 +255,7 @@ async function chooseGameDir() {
 $("btnLauncher").addEventListener("click", async () => {
   if (!api) return;
   const res = await api.chooseLauncher();
+  delete $("gameDirMsg").dataset.readonly;
   $("gameDirMsg").textContent = res.error ? t(res.error) : "";
   $("gameDirMsg").className = res.error ? "native-note err" : "native-note";
 });
@@ -262,7 +276,7 @@ function syncCoffee() {
   coffeeBtn.disabled = !s.available || (s.running && s.stopping);
   coffeeFloor.disabled = s.running;
   note.textContent = t(s.error || (s.last || "").replace(/^\d\d:\d\d:\d\d [A-Z] (exit: )?/, "")); // drop the log's time/level
-  note.className = s.error ? "native-note err" : "native-note";
+  note.className = s.error || s.uipiBlocked ? "native-note err" : "native-note";
 }
 
 async function refreshCoffee() {
@@ -295,7 +309,7 @@ function syncCombat() {
   else if (!s.desired) hint = live ? t("Off. F9 in game turns it back on.") : hint;
   else if (!live) { badge = "On"; cls = "pill pending"; hint = t(s.gameRunning ? "Starting…" : "Starts with the game."); }
   else if (s.phase === "fighting" || s.phase === "fighting_bg") { badge = "Fighting"; cls = "pill on"; }
-  else if (s.phase === "paused") { badge = "Paused"; cls = "pill pending"; hint = `${t("Paused:")} ${s.pauseReason || "menu"}`; }
+  else if (s.phase === "paused") { badge = "Paused"; cls = "pill pending"; hint = `${t("Paused:")} ${t(s.pauseReason || "menu")}`; }
   else { badge = "Watching"; cls = "pill on"; }
   if (live && s.desired && s.phase !== "paused" && !(s.hilbertRunning && s.desired)) {
     hint = `${s.parries || 0} ${t("parries")} · ${s.dodges || 0} ${t("dodges")} · ${t("F9 turns it off")}`;
@@ -305,7 +319,7 @@ function syncCombat() {
   combatOn.checked = !!s.desired;
   combatOn.disabled = !s.available;
   $("combatNote").textContent = s.error ? t(s.error) : hint;
-  $("combatNote").className = s.error ? "native-note err" : "native-note";
+  $("combatNote").className = s.error || s.uipiBlocked ? "native-note err" : "native-note";
 }
 
 async function refreshCombat() {
@@ -356,7 +370,7 @@ function syncHilbert() {
   note.textContent = s.error ? t(s.error) : s.running ? `${detail} (${stats}) · ${t("F10 stops it")}`
     : s.resumable ? `${t("Resume only if you are still in the same stay.")} (${stats})`
     : s.phase === "complete" ? `${t("Last run done")} (${stats})` : "";
-  note.className = s.error ? "native-note err" : "native-note";
+  note.className = s.error || s.uipiBlocked ? "native-note err" : "native-note";
 }
 
 async function refreshHilbert() {
@@ -398,7 +412,7 @@ function syncGambit() {
     `${s.wins} ${t("cleared")}`, s.losses && `${s.losses} ${t("lost")}`,
   ].filter(Boolean).join(" · ");
   $("gambitNote").textContent = s.error ? t(s.error) : s.detail ? `${t(s.detail)} (${stats})` : "";
-  $("gambitNote").className = s.error ? "native-note err" : "native-note";
+  $("gambitNote").className = s.error || s.uipiBlocked ? "native-note err" : "native-note";
 }
 
 async function refreshGambit() {
@@ -439,9 +453,10 @@ async function renderMarkerLegend(load = () => api.markerLegend()) {
           input.disabled = true;
           try {
             await api.setMarkerCategory(key, input.checked);
-          } catch {
+          } catch (err) {
             input.checked = !input.checked;
-            status.textContent = t("Could not save this marker setting. Choose the game folder in Settings and try again.");
+            const raw = String(err && err.message ? err.message : "").replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "");
+            status.textContent = t(raw || "Could not save this marker setting. Choose the game folder in Settings and try again.");
           } finally {
             input.disabled = false;
             updateCount();
