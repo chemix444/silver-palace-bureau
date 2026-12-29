@@ -4,7 +4,12 @@ import random
 import time
 from ctypes import wintypes
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
+from .window import ERROR_ACCESS_DENIED, UIPI_PAUSE_REASON, _UnavailableDLL, _last_error, _set_last_error
+
+
+class InputBlockedError(PermissionError):
+    """Raised when Windows UIPI blocks input to a higher-integrity (elevated) window."""
+
 
 INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
 KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE = 0x1, 0x2, 0x8
@@ -43,12 +48,16 @@ class INPUT(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
 
 
-user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
-user32.SendInput.restype = wintypes.UINT
-user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-user32.PostMessageW.restype = wintypes.BOOL
-user32.GetSystemMetrics.argtypes = [ctypes.c_int]
-user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+if hasattr(ctypes, "WinDLL"):
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+    user32.SendInput.restype = wintypes.UINT
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+else:
+    user32 = _UnavailableDLL("user32")
 
 WM_ACTIVATE, WA_ACTIVE = 0x0006, 1
 WM_SETFOCUS = 0x0007
@@ -84,8 +93,21 @@ KEYS = sorted(SCAN.keys() | EXTENDED.keys())
 
 def _send(*inputs):
     arr = (INPUT * len(inputs))(*inputs)
+    _set_last_error(0)
     if user32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT)) != len(inputs):
-        raise OSError(ctypes.get_last_error(), "SendInput was blocked")
+        err = _last_error()
+        if err in (0, ERROR_ACCESS_DENIED):
+            raise InputBlockedError(err, f"SendInput was blocked: {UIPI_PAUSE_REASON}")
+        raise OSError(err, "SendInput was blocked")
+
+
+def _post(hwnd, msg, wparam, lparam, what):
+    _set_last_error(0)
+    if not user32.PostMessageW(hwnd, msg, wparam, lparam):
+        err = _last_error()
+        if err == ERROR_ACCESS_DENIED:
+            raise InputBlockedError(err, f"PostMessageW {what} blocked by UIPI: {UIPI_PAUSE_REASON}")
+        raise OSError(err, f"PostMessageW {what} failed")
 
 
 def _key(name, up):
@@ -152,8 +174,8 @@ def mouse_tap(button="right", hold=None):
 
 def post_activate(hwnd):
     """Notify an unfocused UE5 window that it is active so it processes background PostMessage inputs."""
-    user32.PostMessageW(hwnd, WM_ACTIVATE, WA_ACTIVE, 0)
-    user32.PostMessageW(hwnd, WM_SETFOCUS, 0, 0)
+    _post(hwnd, WM_ACTIVATE, WA_ACTIVE, 0, "activate")
+    _post(hwnd, WM_SETFOCUS, 0, 0, "set focus")
 
 
 def _lparam_xy(x, y):
@@ -162,14 +184,12 @@ def _lparam_xy(x, y):
 
 def post_mouse_down(hwnd, button="left", x=0, y=0):
     down_msg, _, mk = _POST_MOUSE[button.lower()]
-    if not user32.PostMessageW(hwnd, down_msg, mk, _lparam_xy(x, y)):
-        raise OSError(ctypes.get_last_error(), "PostMessageW mouse down failed")
+    _post(hwnd, down_msg, mk, _lparam_xy(x, y), "mouse down")
 
 
 def post_mouse_up(hwnd, button="left", x=0, y=0):
     _, up_msg, _ = _POST_MOUSE[button.lower()]
-    if not user32.PostMessageW(hwnd, up_msg, 0, _lparam_xy(x, y)):
-        raise OSError(ctypes.get_last_error(), "PostMessageW mouse up failed")
+    _post(hwnd, up_msg, 0, _lparam_xy(x, y), "mouse up")
 
 
 def post_mouse_tap(hwnd, button="right", x=0, y=0, hold=None):
@@ -183,16 +203,14 @@ WM_MOUSEMOVE, WM_MOUSEWHEEL = 0x0200, 0x020A
 
 def post_mouse_move(hwnd, x=0, y=0):
     """Hover a client point of a window without touching the real cursor."""
-    if not user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, _lparam_xy(x, y)):
-        raise OSError(ctypes.get_last_error(), "PostMessageW mouse move failed")
+    _post(hwnd, WM_MOUSEMOVE, 0, _lparam_xy(x, y), "mouse move")
 
 
 def post_mouse_wheel(hwnd, notches, screen_x=0, screen_y=0):
     """Wheel notches (> 0 up, < 0 down) posted to a window; WM_MOUSEWHEEL takes screen coordinates."""
     step = (WHEEL_DELTA if notches > 0 else -WHEEL_DELTA) & 0xFFFF
     for _ in range(abs(notches)):
-        if not user32.PostMessageW(hwnd, WM_MOUSEWHEEL, step << 16, _lparam_xy(screen_x, screen_y)):
-            raise OSError(ctypes.get_last_error(), "PostMessageW mouse wheel failed")
+        _post(hwnd, WM_MOUSEWHEEL, step << 16, _lparam_xy(screen_x, screen_y), "mouse wheel")
         time.sleep(0.03)
 
 
@@ -212,14 +230,12 @@ def _key_lparam(name, up=False):
 
 def post_key_down(hwnd, name):
     vk = _POST_VK[name.lower()]
-    if not user32.PostMessageW(hwnd, WM_KEYDOWN, vk, _key_lparam(name, up=False)):
-        raise OSError(ctypes.get_last_error(), "PostMessageW key down failed")
+    _post(hwnd, WM_KEYDOWN, vk, _key_lparam(name, up=False), "key down")
 
 
 def post_key_up(hwnd, name):
     vk = _POST_VK[name.lower()]
-    if not user32.PostMessageW(hwnd, WM_KEYUP, vk, _key_lparam(name, up=True)):
-        raise OSError(ctypes.get_last_error(), "PostMessageW key up failed")
+    _post(hwnd, WM_KEYUP, vk, _key_lparam(name, up=True), "key up")
 
 
 def post_key_tap(hwnd, name, hold=None):

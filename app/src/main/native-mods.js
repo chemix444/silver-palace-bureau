@@ -27,8 +27,7 @@ const MOD_DEFS = [
   { id: "muninCurl", label: "Munin · No front curl", packRel: "munin-hair", variant: "nocurl", beta: true },
 ];
 
-const ADMIN = "Windows blocked writing to the game folder. Quit the Bureau and run it as administrator (right-click → Run as administrator).";
-const denied = (e) => (e.code === "EPERM" || e.code === "EACCES" ? new Error(ADMIN) : e);
+const { gameDirError } = require("./fs-errors");
 
 function sha256File(filePath) {
   return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
@@ -51,6 +50,55 @@ function defaultCheckGameRunning() {
 /** True if `dir` is a "Silver Palace" folder (the one holding SilverPalace\Binaries). */
 function isGameDir(dir) {
   return !!dir && fs.existsSync(path.join(dir, EXE));
+}
+
+const FILE_ADD_FILE = 0x0002;
+const FILE_SHARE_ALL = 0x0007; // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+const OPEN_EXISTING = 3;
+const FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+
+function createWinDirWritable({ CreateFileW, CloseHandle }) {
+  return (dir) => {
+    const handle = CreateFileW(dir, FILE_ADD_FILE, FILE_SHARE_ALL, null, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, null);
+    if (handle === -1 || handle === -1n || !handle) return false;
+    try {
+      CloseHandle(handle);
+    } catch {}
+    return true;
+  };
+}
+
+let winDirWritable = null;
+if (process.platform === "win32") {
+  try {
+    const koffi = require("koffi");
+    const kernel32 = koffi.load("kernel32.dll");
+    const CreateFileW = kernel32.func(
+      "intptr_t __stdcall CreateFileW(str16, uint32_t, uint32_t, void *, uint32_t, uint32_t, void *)"
+    );
+    const CloseHandle = kernel32.func("bool __stdcall CloseHandle(intptr_t)");
+    winDirWritable = createWinDirWritable({ CreateFileW, CloseHandle });
+  } catch {
+    winDirWritable = null;
+  }
+}
+
+/** Non-destructive check whether the current user can write inside `dir` (never creates files). */
+function canWriteGameDir(dir, probe = winDirWritable) {
+  if (!isGameDir(dir)) return false;
+  if (typeof probe === "function") {
+    try {
+      return !!probe(dir);
+    } catch {
+      return false;
+    }
+  }
+  try {
+    fs.accessSync(dir, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The game's resource version: the newest <name>-<version>-<n> hot-update folder, e.g. "1.0.1.8". */
@@ -187,7 +235,14 @@ class NativeMods {
   /** Live mods start shown in every session. */
   clearLiveFlags() {
     if (!isGameDir(this.gameDir)) return;
-    for (const def of MOD_DEFS) if (def.live) fs.rmSync(this._offFlag(def), { force: true });
+    for (const def of MOD_DEFS) {
+      if (!def.live) continue;
+      try {
+        fs.rmSync(this._offFlag(def), { force: true });
+      } catch (e) {
+        this.log(`native-mods: could not clear live flag ${def.id} (${gameDirError(e).message})`);
+      }
+    }
   }
 
   /** Files of `buildRel` may be removed if they are ours: this build's or an older release's. */
@@ -297,7 +352,7 @@ class NativeMods {
     try {
       for (const p of files) fs.rmSync(p, { force: true });
     } catch (e) {
-      return { ok: false, error: denied(e).message };
+      return { ok: false, error: gameDirError(e).message };
     }
     this.log(`native-mods: removed ${files.length} file(s) an older Bureau installed`);
     return { ok: true, removed: files.length };
@@ -307,7 +362,7 @@ class NativeMods {
     this.gameRunning = await this.checkGameRunning();
     this.staged = this._loadStaged(); // the MCP server may have changed it
     try { this.syncAurora(this.gameRunning); }
-    catch (e) { this.lastError = denied(e).message; }
+    catch (e) { this.lastError = gameDirError(e).message; }
     return this._snapshot();
   }
 
@@ -321,6 +376,7 @@ class NativeMods {
       gameRunning: this.gameRunning,
       gameFound: found,
       gameDir: this.gameDir,
+      gameDirWritable: found ? canWriteGameDir(this.gameDir) : false,
       gameVersion: found ? gameVersion(this.gameDir) : "",
       builtFor: this.release.builtFor || "",
       sessionActive: !!this.sessionMods,
@@ -351,7 +407,7 @@ class NativeMods {
       this._saveStaged();
       this.syncAurora(this.gameRunning);
     } catch (e) {
-      this.lastError = denied(e).message;
+      this.lastError = gameDirError(e).message;
       const snap = this._snapshot();
       this.onChange(snap);
       return { ok: false, error: this.lastError, state: snap };
@@ -362,4 +418,4 @@ class NativeMods {
   }
 }
 
-module.exports = { NativeMods, MOD_DEFS, isGameDir, gameVersion, compareVersions, sha256File };
+module.exports = { NativeMods, MOD_DEFS, isGameDir, canWriteGameDir, createWinDirWritable, gameVersion, compareVersions, sha256File };

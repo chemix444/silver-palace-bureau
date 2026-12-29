@@ -8,7 +8,7 @@ const path = require("node:path");
 const Settings = require("../src/main/settings");
 const combatBot = require("../src/main/combat-bot");
 
-// A stand-in for the elevated process: keep() only sees state() and start().
+// A stand-in for the helper process: keep() only sees state() and start().
 function fakeBot() {
   const bot = {
     st: { available: true, running: false, enabled: true, toggledAt: 0 },
@@ -78,10 +78,10 @@ test("F9 OFF in game is saved, so the Bureau does not turn it back on behind the
   assert.strictEqual(s.combatEnabled, false);
 });
 
-test("a refused start (elevation) is not retried every second", async () => {
+test("a failed start is not retried every second", async () => {
   const s = { ...Settings.DEFAULTS, combatEnabled: true };
   const bot = fakeBot();
-  bot.start = async () => { bot.starts++; return { ...bot.state(), error: "elevation refused" }; };
+  bot.start = async () => { bot.starts++; return { ...bot.state(), error: "Could not start Combat Assist." }; };
   const { keep } = combatBot("nowhere", "nowhere");
   let t = 1e6;
   for (let i = 0; i < 120; i++) await keep(s, () => {}, { game: true, hilbert: false }, (t += 1e3), bot);

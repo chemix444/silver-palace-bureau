@@ -311,7 +311,7 @@ async function applyUpdate() {
     coffee.state().running || combat.state().running || hilbert.busy() || gambit.busy() || quitting;
   try {
     if (await busy()) return showUpdate({ phase:"busy" });
-    showUpdate({ phase:"download", percent:0, bytes:0 });
+    showUpdate({ phase:"download", percent:0, bytes:0, error:"" });
     const language = settings.data.language || (/^zh/i.test(app.getLocale()) ? "zh" : "en");
     const started = await updater.prepare(update.file, {
       exe:process.execPath, latest:update.latest, language, logFile:LOG_FILE
@@ -324,7 +324,7 @@ async function applyUpdate() {
     app.quit();
   } catch (e) {
     log("Update failed: " + e.message);
-    showUpdate({ phase:"failed" });
+    showUpdate({ phase:"failed", error: e.message === updater.UPDATER_DIR_DENIED ? updater.UPDATER_DIR_DENIED : "" });
   } finally {
     if (alive()) win.setProgressBar(-1);
     updating = false;

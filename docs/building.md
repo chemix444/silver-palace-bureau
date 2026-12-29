@@ -25,7 +25,7 @@ python -m venv .venv
 .venv\Scripts\python -m automation.tasks.coffee --help
 ```
 
-Run it elevated (the game runs as administrator). `--dry-run` logs actions instead of sending input.
+Runs without administrator rights (if the game itself is launched as administrator, Windows UIPI blocks unprivileged input). `--dry-run` logs actions instead of sending input.
 How it plays: [coffeehouse-notes.md](coffeehouse-notes.md).
 
 ## The mods

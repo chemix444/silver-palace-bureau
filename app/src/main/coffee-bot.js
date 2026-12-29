@@ -1,20 +1,26 @@
-// Start/stop the Coffeehouse bot (`helper.exe coffee`, built from automation/tasks/coffee.py), elevated like the
-// game (elevated.js). Stopping uses a flag file the bot checks before every action, so it exits cleanly and
-// releases its keys; no elevated kill needed.
+// Start/stop the Coffeehouse bot (`helper.exe coffee`, built from automation/tasks/coffee.py) without elevation
+// (helper-process.js). Stopping uses a flag file the bot checks before every action, so it exits cleanly and
+// releases its keys.
 "use strict";
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { startElevated } = require("./elevated");
+const { startHelper } = require("./helper-process");
 
-module.exports = function coffeeBot(botDir, stateDir, log = () => {}) {
+// launch: helper-process.startHelper, replaceable in tests.
+module.exports = function coffeeBot(botDir, stateDir, log = () => {}, launch = startHelper) {
   const dir = path.join(stateDir, "coffee");
   const exe = path.join(botDir, "helper.exe");
   const pidFile = path.join(dir, "pid.txt");
   const stopFile = path.join(dir, "stop");
+  const statusFile = path.join(dir, "status.json");
   const logFile = path.join(dir, "bot.log");
 
   const running = require("./bot-running")(dir);
+
+  function readStatus() {
+    try { return JSON.parse(fs.readFileSync(statusFile, "utf8")); } catch { return null; }
+  }
 
   function lastLine() {
     try {
@@ -27,7 +33,15 @@ module.exports = function coffeeBot(botDir, stateDir, log = () => {}) {
   }
 
   function state() {
-    return { available: fs.existsSync(exe), running: running(), stopping: fs.existsSync(stopFile), last: lastLine(), logDir: dir };
+    const st = readStatus();
+    return {
+      available: fs.existsSync(exe),
+      running: running(),
+      stopping: fs.existsSync(stopFile),
+      uipiBlocked: !!(st && st.uipiBlocked),
+      last: lastLine(),
+      logDir: dir,
+    };
   }
 
   function start(floor) {
@@ -35,9 +49,10 @@ module.exports = function coffeeBot(botDir, stateDir, log = () => {}) {
     floor = Math.max(0, Math.min(300, Math.round(Number(floor) || 0)));
     fs.mkdirSync(dir, { recursive: true });
     fs.rmSync(stopFile, { force: true });
+    fs.rmSync(statusFile, { force: true });
     const args = ["coffee", "--start-enabled", "--floor", String(floor), "--max-minutes", "120", "--stop-file", stopFile, "--log-dir", dir];
-    return startElevated(exe, args, (m) => log(`coffee bot ${m}`)).then((pid) => {
-      if (!pid) return { ...state(), error: "Could not start the bot (Windows permission prompt declined?)" };
+    return launch(exe, args, (m) => log(`coffee bot ${m}`)).then((pid) => {
+      if (!pid) return { ...state(), error: "Could not start the bot." };
       fs.writeFileSync(pidFile, String(pid));
       log(`coffee bot started (pid=${pid}, floor=${floor})`);
       return state();

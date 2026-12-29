@@ -2,6 +2,7 @@
 // Map legend: one live switch per marker kind. The marker scripts read <game>/SilverPalace/Saved/Bureau/marker_<key>.off.
 const fs = require("node:fs");
 const path = require("node:path");
+const { gameDirError } = require("./fs-errors");
 
 const groups = [
   ["City & sewers", [
@@ -35,10 +36,14 @@ function flag(dir, key) {
 function setCategory(dir, key, enabled) {
   if (typeof enabled !== "boolean") throw new TypeError("Expected a boolean");
   const file = flag(dir, key);
-  if (enabled) fs.rmSync(file, { force: true });
-  else {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, "");
+  try {
+    if (enabled) fs.rmSync(file, { force: true });
+    else {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "");
+    }
+  } catch (e) {
+    throw gameDirError(e);
   }
 }
 function legend(dir) {

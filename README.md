@@ -59,8 +59,8 @@ Any screen size and window mode; Windows display scaling is handled.
 | 🤖 | **AI-assistant ready** | A built-in [MCP server](docs/mcp.md) lets Claude, ChatGPT, Cursor and other assistants read and switch your mods. |
 
 Combat Assist, Hilbert's Hotel, Scarlet Gambit and the Coffeehouse bot only read the screen and use the keyboard and mouse, like a person
-would; they never touch the game's files, memory or network traffic. They ask
-for administrator rights once per start, because the game runs as administrator and Windows only lets an equal process send it input.
+would; they never touch the game's files, memory or network traffic. They run
+as a standard user with no administrator prompt (if you launch the game itself as administrator, Windows UIPI blocks unprivileged input — restart Silver Palace without administrator rights to use automation).
 <sup>beta</sup> = works in my tests, still waiting for wider feedback. [Tell me how it went.](https://github.com/MurasakiYou/silver-palace-bureau/issues/new/choose)
 
 ## Quick start
@@ -138,16 +138,15 @@ Bureau also tells you when one is out. If a mod looks wrong after a game update,
 </details>
 
 <details>
-<summary><b>"Windows blocked writing to the game folder".</b></summary>
+<summary><b>"Cannot write to the game folder".</b></summary>
 
-Your game is installed in a protected folder such as `C:\Program Files`. Quit the Bureau, then right-click it and choose
-**Run as administrator**. (This also skips the permission prompt when the helpers start.)
+Your game is installed in a protected or read-only folder such as `C:\Program Files`. The Bureau runs without administrator rights: move Silver Palace to a user-writable folder (for example `C:\Games`) or grant your Windows account **Write** permission on the game folder. Read-only features (Standard Launch, Gift Guide, Exploration checklist, Mute in background) still work either way.
 </details>
 
 <details>
 <summary><b>The Coffeehouse bot doesn't start or gets lost.</b></summary>
 
-- Accept the Windows permission prompt: the game runs as administrator, so the bot has to as well.
+- Run Silver Palace without administrator rights: the bot runs as a standard user with no Windows permission prompt, and Windows UIPI blocks unprivileged input if the game itself is elevated.
 - Use **English** or **Simplified Chinese** (experimental) in a **16:9** window or full screen, including 2560×1440. Start in the open world with Fast Travel available. If navigation stalls, open Peak Service manually.
 - Turn off overlays that cover the top or the right side of the game (FPS counters and the like).
 - Its log and snapshots of screens it did not recognise are in `%APPDATA%\Silver Palace Bureau\coffee`. Attach them to an issue.

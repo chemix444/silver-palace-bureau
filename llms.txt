@@ -43,5 +43,5 @@ Website: https://murasakiyou.github.io/silver-palace-bureau/
 - Switches choose mods for the next Play; live mods (markers, solid characters) also switch instantly in a running modded session.
 - After a game update, Play with mods warns that the version is untested; the player picks Standard Launch or Play with mods anyway (remembered for that exe).
 - Problems: Settings → About → Open log folder (%APPDATA%\Silver Palace Bureau\logs), then open a GitHub issue.
-- Coffeehouse bot needs the English or Simplified Chinese (experimental) game interface, a 16:9 window and accepting the Windows permission prompt.
-- "Windows blocked writing to the game folder": run the Bureau as administrator.
+- Coffeehouse bot needs the English or Simplified Chinese (experimental) game interface, a 16:9 window, and the game running without administrator rights (the Bureau runs unprivileged with no UAC prompt).
+- "Cannot write to the game folder": move Silver Palace to a user-writable folder (e.g. C:\Games) or grant your Windows user Write permission on the folder.

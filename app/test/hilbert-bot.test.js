@@ -68,7 +68,7 @@ test("Spend Vitality is off by default and passed to the launcher only when on",
   }
 });
 
-test("Combat Assist stays out while Hilbert's Hotel is still launching (UAC, no pid.txt yet)", async () => {
+test("Combat Assist stays out while Hilbert's Hotel is still launching (no pid.txt yet)", async () => {
   const combatBot = require("../src/main/combat-bot");
   const Settings = require("../src/main/settings");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "hilbert-"));
@@ -80,7 +80,7 @@ test("Combat Assist stays out while Hilbert's Hotel is still launching (UAC, no 
   combat.start = async () => { combat.starts++; combat.st.running = true; return combat.state(); };
   const { keep } = combatBot("nowhere", root);
   try {
-    const started = h.start({}); // hilbert:start stopped Combat Assist; the launcher waits on the UAC prompt
+    const started = h.start({}); // hilbert:start stopped Combat Assist; helper process is still spawning
     assert.strictEqual(h.state().running, false);
     assert.strictEqual(h.state().starting, true);
     assert.strictEqual(h.busy(), true);
@@ -88,7 +88,7 @@ test("Combat Assist stays out while Hilbert's Hotel is still launching (UAC, no 
     assert.strictEqual(combat.starts, 0); // the old bug: restarted 0.3 s after the click
     assert.strictEqual((await h.start({})).starting, true); // a second click starts no second launcher
 
-    finish(0); // no run after all: Combat Assist comes back
+    finish(0); // spawn failed: Combat Assist comes back
     await started;
     assert.strictEqual(h.busy(), false);
     await keep(s, (p) => Object.assign(s, p), { game: true, hilbert: h.busy() }, 1e6 + 20e3, combat);
@@ -118,7 +118,7 @@ test("resume is explicit and only available for an interrupted stay", async (t) 
   await h.start({ resumeCurrent: true });
   assert.ok(calls[0].includes("--resume-current"));
   assert.ok(!calls[0].includes("--spend-vitality"));
-  assert.ok(h.state().resumable); // declining UAC kept the checkpoint
+  assert.ok(h.state().resumable); // a failed start keeps the checkpoint
   await h.start();
   assert.ok(!calls[1].includes("--resume-current"));
   fs.writeFileSync(path.join(dir, "pid.txt"), String(process.pid));

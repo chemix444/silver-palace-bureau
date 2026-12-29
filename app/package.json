@@ -34,11 +34,13 @@
     "directories": { "output": "../build/dist" },
     "win": {
       "target": ["nsis"],
-      "icon": "src/renderer/assets/icon-256.png"
+      "icon": "src/renderer/assets/icon-256.png",
+      "requestedExecutionLevel": "asInvoker"
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
+      "allowElevation": false,
       "allowToChangeInstallationDirectory": true,
       "shortcutName": "Silver Palace Bureau",
       "artifactName": "Silver-Palace-Bureau-Setup.${ext}"

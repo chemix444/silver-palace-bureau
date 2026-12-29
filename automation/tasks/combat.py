@@ -49,6 +49,8 @@ import cv2
 import numpy as np
 
 from automation.core import capture, inputs, window
+from automation.core.inputs import InputBlockedError
+from automation.core.window import UIPI_PAUSE_REASON, _UnavailableDLL
 
 REPO = Path(__file__).resolve().parents[2]
 BASE = Path(getattr(sys, "_MEIPASS", REPO))  # helper.exe (PyInstaller) unpacks its data here
@@ -114,12 +116,6 @@ VK_F9 = 0x78
 VK_F10 = 0x79
 CURSOR_SHOWING = 0x00000001
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
-user32.GetAsyncKeyState.restype = ctypes.c_short
-user32.GetForegroundWindow.argtypes = []
-user32.GetForegroundWindow.restype = wintypes.HWND
-
 
 class CURSORINFO(ctypes.Structure):
     _fields_ = [
@@ -130,8 +126,16 @@ class CURSORINFO(ctypes.Structure):
     ]
 
 
-user32.GetCursorInfo.argtypes = [ctypes.POINTER(CURSORINFO)]
-user32.GetCursorInfo.restype = wintypes.BOOL
+if hasattr(ctypes, "WinDLL"):
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    user32.GetAsyncKeyState.restype = ctypes.c_short
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetCursorInfo.argtypes = [ctypes.POINTER(CURSORINFO)]
+    user32.GetCursorInfo.restype = wintypes.BOOL
+else:
+    user32 = _UnavailableDLL("user32")
 
 
 def is_cursor_visible() -> bool:
@@ -519,6 +523,8 @@ class CombatAssist:
         self.last_action = ""
         self.last_status_write = 0.0
         self.pause_reason = ""
+        self.uipi_blocked = False
+        self._uipi_hwnd = 0
 
         # Debounce state: avoid firing repeatedly during a single slow-mo window
         self._active_prompt: str | None = None
@@ -532,6 +538,18 @@ class CombatAssist:
         self._release_lmb()
         self._repress_times.clear()
         self.pause_reason = reason
+        self._write_status("paused", force=changed)
+
+    def _mark_uipi_blocked(self, hwnd: int) -> None:
+        changed = not self.uipi_blocked or self.pause_reason != UIPI_PAUSE_REASON
+        self.uipi_blocked = True
+        self._uipi_hwnd = hwnd
+        self.in_combat = False
+        self._release_lmb()
+        self._repress_times.clear()
+        self.pause_reason = UIPI_PAUSE_REASON
+        if changed:
+            logging.warning("paused (Windows UIPI): %s", UIPI_PAUSE_REASON)
         self._write_status("paused", force=changed)
 
     def _release_lmb(self) -> None:
@@ -555,17 +573,21 @@ class CombatAssist:
         if self.lmb_mode is not None:
             self._release_lmb()
         if not self.dry_run:
-            if mode == "fg":
-                # Focus may have changed during capture, a defense tap or the up/down delay.
-                if not window.is_foreground(hwnd) or is_cursor_visible():
-                    return
-                inputs.mouse_down("left")
-            elif mode == "bg" and hwnd:
-                self._bg_hwnd = hwnd
-                self._bg_xy = (cx, cy)
-                inputs.post_activate(hwnd)
-                time.sleep(0.01)
-                inputs.post_mouse_down(hwnd, "left", cx, cy)
+            try:
+                if mode == "fg":
+                    # Focus may have changed during capture, a defense tap or the up/down delay.
+                    if not window.is_foreground(hwnd) or is_cursor_visible():
+                        return
+                    inputs.mouse_down("left")
+                elif mode == "bg" and hwnd:
+                    self._bg_hwnd = hwnd
+                    self._bg_xy = (cx, cy)
+                    inputs.post_activate(hwnd)
+                    time.sleep(0.01)
+                    inputs.post_mouse_down(hwnd, "left", cx, cy)
+            except InputBlockedError:
+                self._mark_uipi_blocked(hwnd)
+                return
         self.lmb_mode = mode
 
     def _write_status(self, state: str, *, force: bool = False) -> None:
@@ -588,6 +610,7 @@ class CombatAssist:
             "dodges": self.dodges,
             "lastAction": self.last_action,
             "pauseReason": self.pause_reason,
+            "uipiBlocked": self.uipi_blocked,
             "autoParry": self.auto_parry,
             "autoDodge": self.auto_dodge,
             "autoLock": self.auto_lock,
@@ -781,13 +804,19 @@ class CombatAssist:
         cause = f"prompt={prompt} " if prompt else ""
         logging.info("combat started (%shud=%.2f lock=%s %s)", cause, self.hud_score, relock, mode)
         if relock and not self.dry_run:
-            if mode == "fg":
-                inputs.mouse_tap("middle", hold=0.055)
-            else:
-                inputs.post_activate(hwnd)
-                inputs.post_mouse_tap(hwnd, "middle", cx, cy, hold=0.055)
+            try:
+                if mode == "fg":
+                    inputs.mouse_tap("middle", hold=0.055)
+                else:
+                    inputs.post_activate(hwnd)
+                    inputs.post_mouse_tap(hwnd, "middle", cx, cy, hold=0.055)
+            except InputBlockedError:
+                self._mark_uipi_blocked(hwnd)
+                return
             time.sleep(0.04)
         self._hold_lmb(mode, hwnd, cx, cy)
+        if self.uipi_blocked:
+            return
         if mode == "bg":
             self._last_bg_fg_hwnd = fg_hwnd
             for delay in FOCUS_SETTLE_S:
@@ -820,22 +849,30 @@ class CombatAssist:
         if not self.dry_run:
             time.sleep(0.016)
             hold = random.uniform(0.052, 0.072)
-            if mode == "fg":
-                if action == "parry":
-                    inputs.mouse_tap("right", hold=hold)
+            try:
+                if mode == "fg":
+                    if action == "parry":
+                        inputs.mouse_tap("right", hold=hold)
+                    else:
+                        inputs.tap("lshift", hold=hold)
                 else:
-                    inputs.tap("lshift", hold=hold)
-            else:
-                inputs.post_activate(hwnd)
-                if action == "parry":
-                    inputs.post_mouse_tap(hwnd, "right", cx, cy, hold=hold)
-                else:
-                    inputs.post_key_tap(hwnd, "lshift", hold=hold)
+                    inputs.post_activate(hwnd)
+                    if action == "parry":
+                        inputs.post_mouse_tap(hwnd, "right", cx, cy, hold=hold)
+                    else:
+                        inputs.post_key_tap(hwnd, "lshift", hold=hold)
+            except InputBlockedError:
+                self._mark_uipi_blocked(hwnd)
+                return
             time.sleep(0.025)
         if self.in_combat:
             self._hold_lmb(mode, hwnd, cx, cy)
+            if self.uipi_blocked:
+                return
         else:  # one HUD sighting plus a prompt: no need to wait for the second sighting
             self._enter_combat(mode, hwnd, cx, cy, prompt=action, now=now)
+            if self.uipi_blocked:
+                return
         self._schedule_repress(now + REPRESS_LMB_AFTER_S)
 
         if action == "parry":
@@ -888,6 +925,8 @@ class CombatAssist:
 
                 hwnd = window.find_game_window()
                 if not hwnd:
+                    self.uipi_blocked = False
+                    self._uipi_hwnd = 0
                     self._exit_combat(quiet=True)
                     self.pause_reason = "waiting for Silver Palace"
                     self._write_status("waiting" if self.enabled else "off")
@@ -916,6 +955,14 @@ class CombatAssist:
                                 self._save_snap("manual", roi, sc)
                     time.sleep(0.06)
                     continue
+
+                if not self.dry_run and (hwnd != self._uipi_hwnd or self.uipi_blocked):
+                    if window.is_uipi_blocked(hwnd) is True:
+                        self._mark_uipi_blocked(hwnd)
+                        time.sleep(0.4)
+                        continue
+                    self.uipi_blocked = False
+                    self._uipi_hwnd = hwnd
 
                 if window.is_minimized(hwnd):
                     self._pause("window minimized (keep open behind other apps)")
@@ -957,6 +1004,9 @@ class CombatAssist:
                     logging.info("resumed %s after %s", input_mode, self.pause_reason)
                 self.pause_reason = ""
                 self._update_combat(input_mode, hwnd, cx, cy, t0, fg_hwnd=fg_hwnd)
+                if self.uipi_blocked:
+                    time.sleep(0.4)
+                    continue
 
                 if fg:
                     rx, ry, rw, rh = roi_rect(rect)
@@ -998,6 +1048,9 @@ class CombatAssist:
 
                 if action is not None and self._active_prompt is None:
                     self._trigger_defense(action, roi, scores, input_mode, hwnd, cx, cy, now)
+                    if self.uipi_blocked:
+                        time.sleep(0.4)
+                        continue
                 elif (
                     self.dry_run and float(scores["pad_score"]) >= PAD_SNAP_SCORE and now - self._pad_snap_at >= 1.0
                 ):  # gamepad calibration frames without Insert (a key press would flip the icons back to PC)

@@ -1,6 +1,6 @@
 """Scarlet Gambit player: reads the table with OCR, thinks with the game's own rules (automation/gambit), plays by mouse.
 
-  python -m automation.tasks.gambit --live-dir DIR   # run elevated, like the game; it acts only while the game is in front
+  python -m automation.tasks.gambit --live-dir DIR   # runs without admin; it acts only while the game is in front
   python -m automation.tasks.gambit --self-test      # needs captures of the screens in SP_FRAMES/gambit/real
 
 Files in the live folder: gambit.log, status.json, journal.json (the run so far, for resuming), snaps/, stop.
@@ -20,7 +20,9 @@ import cv2
 
 from automation.core import inputs, window
 from automation.core.capture import capture_screen_bgr
+from automation.core.inputs import InputBlockedError
 from automation.core.runner import HOTKEY_VK, user32
+from automation.core.window import UIPI_PAUSE_REASON
 from automation.gambit.engine import DEFAULT_LIVE, HERE, new_state, rules
 from automation.gambit.screen import H, W, Reader, num
 
@@ -64,10 +66,11 @@ def game_window():
     return hwnd
 
 
-def write_status(phase, detail="", bot=None):
+def write_status(phase, detail="", bot=None, *, uipi_blocked=False):
     i = bot.rules.info if bot and bot._rules is not None and bot.rules.journal else None
     (LIVE / "status.json").write_text(json.dumps({
-        "phase": phase, "detail": detail, "level": (bot.level or 0) if bot else 0,
+        "phase": phase, "detail": detail, "uipiBlocked": bool(uipi_blocked),
+        "level": (bot.level or 0) if bot else 0,
         "wins": bot.wins if bot else 0, "losses": bot.losses if bot else 0,
         "round": i.round if i else 0, "rounds": i.last if i else 0,
         "target": i.target if i else 0, "total": i.total if i else 0, "money": i.money if i else 0}), encoding="utf8")
@@ -957,6 +960,8 @@ def main():
     bot = None
     try:
         hwnd = game_window()
+        if window.is_uipi_blocked(hwnd) is True:
+            raise InputBlockedError(UIPI_PAUSE_REASON)
         focused = window.focus(hwnd)
         write_status("starting", "Loading the card reader")
         bot = Bot(args)
@@ -972,6 +977,9 @@ def main():
             bot.phase = "round" if starts > ends else None
             bot.level = j[0][1]
         bot.run()
+    except InputBlockedError:
+        log.warning("exit: %s", UIPI_PAUSE_REASON)
+        write_status("off", UIPI_PAUSE_REASON, bot, uipi_blocked=True)
     except Stop as e:
         log.info("exit: %s", e)
         write_status("off", status_message(str(e)), bot)

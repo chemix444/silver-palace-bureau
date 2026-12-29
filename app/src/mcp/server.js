@@ -64,7 +64,7 @@ const TOOLS = [
   },
   {
     name: "coffee_bot",
-    description: "Start, stop or check the Coffeehouse bot, which plays Peak Service and claims rewards until Free Time is down to `floor`. Starting shows a Windows permission prompt on the user's PC (the game runs as administrator), and the game must be open in English.",
+    description: "Start, stop or check the Coffeehouse bot, which plays Peak Service and claims rewards until Free Time is down to `floor`. Runs without administrator rights (no Windows permission prompt); if Silver Palace itself is running as administrator, Windows UIPI blocks automated input until the game is restarted without administrator rights. Supports English and Simplified Chinese.",
     inputSchema: {
       type: "object",
       properties: {
