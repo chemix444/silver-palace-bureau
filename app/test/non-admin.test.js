@@ -335,12 +335,19 @@ test("static regression: package.json, app/src/, and i18n enforce zero elevation
   assert.equal(pkg.build.win.requestedExecutionLevel, "asInvoker");
   assert.equal(pkg.build.nsis.perMachine, false);
   assert.equal(pkg.build.nsis.allowElevation, false);
+  assert.equal(pkg.homepage, "https://github.com/chemix444/silver-palace-bureau");
+  assert.equal(pkg.repository, "github:chemix444/silver-palace-bureau");
+
+  const mainSrc = fs.readFileSync(path.join(APP_DIR, "src", "main", "main.js"), "utf8");
+  const updaterSrc = fs.readFileSync(path.join(APP_DIR, "src", "main", "updater.js"), "utf8");
+  assert.match(mainSrc, /const REPO = "chemix444\/silver-palace-bureau";/);
+  assert.match(updaterSrc, /const repo = "chemix444\/silver-palace-bureau";/);
 
   // elevated.js must be removed
   assert.equal(fs.existsSync(path.join(APP_DIR, "src", "main", "elevated.js")), false);
   assert.equal(fs.existsSync(path.join(APP_DIR, "src", "main", "helper-process.js")), true);
 
-  // Scan all files under app/src for forbidden elevation patterns
+  // Scan all files under app/src for forbidden elevation or upstream-updater patterns
   const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const full = path.join(dir, e.name);
     return e.isDirectory() ? walk(full) : [full];
@@ -353,6 +360,7 @@ test("static regression: package.json, app/src/, and i18n enforce zero elevation
     /highestAvailable/,
     /Windows permission prompt declined/i,
     /run (?:it|the Bureau) as administrator/i,
+    /MurasakiYou\/silver-palace-bureau/i,
   ];
   for (const file of walk(path.join(APP_DIR, "src"))) {
     if (!/\.(js|ps1|html|json)$/i.test(file)) continue;

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       upstream_tag:
-        description: "Upstream MurasakiYou/silver-palace-bureau release tag for prebuilt mods & game assets"
+        description: "Upstream MurasakiYou/silver-palace-bureau release tag for prebuilt mods & game assets (leave blank to use .upstream-release.json)"
         required: false
-        default: "v1.5.6"
+        default: ""
         type: string
       release_tag:
         description: "Release tag to publish (leave blank to use v<app/package.json version>)"
@@ -26,7 +26,6 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       UPSTREAM_REPO: MurasakiYou/silver-palace-bureau
-      UPSTREAM_TAG: ${{ inputs.upstream_tag || 'v1.5.6' }}
 
     steps:
       - name: Checkout repository
@@ -57,9 +56,16 @@ jobs:
               $tag = "v$version"
             }
           }
+          $upstreamTag = "${{ inputs.upstream_tag }}"
+          if (-not $upstreamTag -and (Test-Path .upstream-release.json)) {
+            $upstreamTag = (Get-Content .upstream-release.json -Raw | ConvertFrom-Json).syncedTag
+          }
+          if (-not $upstreamTag) { $upstreamTag = "v1.5.6" }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Write-Host "Building Silver Palace Bureau $version (tag: $tag, upstream assets: $env:UPSTREAM_TAG)"
+          "upstream_tag=$upstreamTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "UPSTREAM_TAG=$upstreamTag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Building Silver Palace Bureau $version (tag: $tag, upstream assets: $upstreamTag)"
 
       - name: Download and extract prebuilt mods and game assets from upstream release
         shell: pwsh
