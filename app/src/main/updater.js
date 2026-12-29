@@ -5,7 +5,7 @@ const crypto = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
 const { pipeline } = require("node:stream/promises");
 
-const repo = "MurasakiYou/silver-palace-bureau";
+const repo = "chemix444/silver-palace-bureau";
 const home = "https://github.com/" + repo + "/releases";
 function offer(json, current) {
   const tag = json.tag_name;

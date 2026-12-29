@@ -1,0 +1,228 @@
+name: Build & Release Windows Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: "Upstream MurasakiYou/silver-palace-bureau release tag for prebuilt mods & game assets"
+        required: false
+        default: "v1.5.6"
+        type: string
+      release_tag:
+        description: "Release tag to publish (leave blank to use v<app/package.json version>)"
+        required: false
+        default: ""
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-release:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      UPSTREAM_REPO: MurasakiYou/silver-palace-bureau
+      UPSTREAM_TAG: ${{ inputs.upstream_tag || 'v1.5.6' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "app/package-lock.json"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve release version and tag
+        id: meta
+        shell: pwsh
+        run: |
+          $version = (Get-Content app\package.json -Raw | ConvertFrom-Json).version
+          $tag = "${{ inputs.release_tag }}"
+          if (-not $tag) {
+            if ($env:GITHUB_REF_TYPE -eq 'tag') {
+              $tag = $env:GITHUB_REF_NAME
+            } else {
+              $tag = "v$version"
+            }
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Building Silver Palace Bureau $version (tag: $tag, upstream assets: $env:UPSTREAM_TAG)"
+
+      - name: Download and extract prebuilt mods and game assets from upstream release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $upstreamDir = Join-Path $env:RUNNER_TEMP 'upstream-release'
+          New-Item -ItemType Directory -Force $upstreamDir | Out-Null
+
+          gh release download $env:UPSTREAM_TAG -R $env:UPSTREAM_REPO -D $upstreamDir --clobber
+          if ($LASTEXITCODE) { throw "Failed to download upstream release $env:UPSTREAM_TAG" }
+
+          $setupExe = Join-Path $upstreamDir 'Silver-Palace-Bureau-Setup.exe'
+          $sumsFile = Join-Path $upstreamDir 'SHA256SUMS.txt'
+          $expectedHash = ((Get-Content $sumsFile -Raw).Trim() -split '\s+')[0].ToLower()
+          $actualHash = (Get-FileHash $setupExe -Algorithm SHA256).Hash.ToLower()
+          if ($actualHash -ne $expectedHash) {
+            throw "Upstream installer SHA-256 mismatch: expected $expectedHash, got $actualHash"
+          }
+          Write-Host "Verified upstream installer SHA-256: $actualHash"
+
+          7z x -y "-o$upstreamDir\outer" $setupExe '$PLUGINSDIR/app-64.7z' | Out-Null
+          if ($LASTEXITCODE) { throw "Failed to extract app-64.7z from upstream installer" }
+
+          $inner7z = Join-Path $upstreamDir 'outer\$PLUGINSDIR\app-64.7z'
+          7z x -y "-o$upstreamDir\inner" $inner7z 'resources/mods/*' 'resources/bot/_internal/assets/*' | Out-Null
+          if ($LASTEXITCODE) { throw "Failed to extract mods and assets from app-64.7z" }
+
+          Remove-Item build\resources, build\dist, assets -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force build\resources, build\dist | Out-Null
+          Copy-Item (Join-Path $upstreamDir 'inner\resources\mods') build\resources\mods -Recurse -Force
+          Copy-Item (Join-Path $upstreamDir 'inner\resources\bot\_internal\assets') assets -Recurse -Force
+
+          $releaseJsonPath = 'build\resources\mods\release.json'
+          $rel = Get-Content $releaseJsonPath -Raw | ConvertFrom-Json
+          $rel.version = "${{ steps.meta.outputs.version }}"
+          $rel.builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
+          $rel | ConvertTo-Json | Set-Content -LiteralPath $releaseJsonPath -Encoding utf8NoBOM
+          Get-Content $releaseJsonPath
+
+          foreach ($f in 'combat\rmb.png', 'combat\shift.png', 'combat\hud_casual.png', 'combat\hud_lockon.png', 'combat\xbox_lt.png', 'combat\ps_lt.png', 'gambit\rules.json') {
+            if (-not (Test-Path "assets\$f")) { throw "Missing extracted asset: assets\$f" }
+          }
+
+      - name: Install Python dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --upgrade pip
+          pip install opencv-python-headless numpy rapidocr lupa pyinstaller
+          python -c "from rapidocr import RapidOCR; RapidOCR()"
+
+      - name: Install app dependencies and run full Windows test suites
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm --prefix app ci
+          npm --prefix app test
+          python -m unittest discover -s automation/tests -v
+
+      - name: Build non-admin helper.exe with PyInstaller
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = (Get-Location).Path
+          $helperManifest = Join-Path $repo 'scripts\helper.manifest'
+          $manifestText = Get-Content $helperManifest -Raw
+          if ($manifestText -notmatch 'level="asInvoker"' -or $manifestText -match 'requireAdministrator|highestAvailable|uiAccess="true"') {
+            throw "scripts\helper.manifest must declare asInvoker with uiAccess=false"
+          }
+
+          python -m PyInstaller --noconfirm --clean --log-level WARN --onedir --name helper `
+            --manifest $helperManifest `
+            --paths $repo `
+            --add-data "$repo\automation\templates;templates" `
+            --add-data "$repo\assets;assets" `
+            --add-data "$repo\automation\gambit\*.lua;automation\gambit" `
+            --add-data "$repo\app\src\main\notify_toast.ps1;app\src\main" `
+            --add-data "$repo\app\src\renderer\assets\tray.png;app\src\renderer\assets" `
+            --collect-data rapidocr `
+            --distpath build\pyi\dist --workpath build\pyi\work --specpath build\pyi scripts\helper_entry.py
+          if ($LASTEXITCODE) { throw "PyInstaller build failed" }
+
+          Move-Item build\pyi\dist\helper build\resources\bot
+
+          foreach ($sub in 'coffee', 'combat', 'hilbert', 'gambit') {
+            & build\resources\bot\helper.exe $sub --help | Out-Null
+            if ($LASTEXITCODE) { throw "helper.exe $sub --help failed" }
+          }
+
+      - name: Build non-admin Windows installer (NSIS)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm --prefix app run dist
+          if ($LASTEXITCODE) { throw "electron-builder failed" }
+
+          $installer = Get-Item -LiteralPath 'build\dist\Silver-Palace-Bureau-Setup.exe'
+          $sums = 'build\dist\SHA256SUMS.txt'
+          "$((Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower())  $($installer.Name)" |
+            Set-Content -LiteralPath $sums -Encoding utf8NoBOM
+          Get-Content $sums
+
+      - name: Verify non-admin PE manifests on built binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binaries = @(
+            'build\resources\bot\helper.exe',
+            'build\dist\win-unpacked\Silver Palace Bureau.exe',
+            'build\dist\Silver-Palace-Bureau-Setup.exe'
+          )
+          foreach ($bin in $binaries) {
+            $bytes = [System.IO.File]::ReadAllBytes($bin)
+            $text = [System.Text.Encoding]::ASCII.GetString($bytes)
+            if ($text -notmatch 'level="asInvoker"') {
+              throw "$bin does not declare level=asInvoker in its embedded manifest"
+            }
+            if ($text -match 'requireAdministrator|highestAvailable|uiAccess="true"') {
+              throw "$bin contains an elevated execution level in its embedded manifest"
+            }
+            Write-Host "Manifest verified non-admin (asInvoker): $bin"
+          }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: silver-palace-bureau-${{ steps.meta.outputs.tag }}
+          path: |
+            build/dist/Silver-Palace-Bureau-Setup.exe
+            build/dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $version = "${{ steps.meta.outputs.version }}"
+          $notesLines = @(
+            "## Silver Palace Bureau $tag (Non-Admin Build)",
+            '',
+            'Built on Windows without administrator / UAC elevation requirements.',
+            '',
+            '### Highlights',
+            '- **Zero UAC prompts for automation**: Replaced elevated PowerShell `-Verb RunAs` helper launches with direct unprivileged spawning (`helper-process.js`) and an explicit `asInvoker` manifest on `helper.exe`, `Silver Palace Bureau.exe`, and `Silver-Palace-Bureau-Setup.exe`.',
+            '- **Per-user NSIS installer & updater**: Configured `requestedExecutionLevel: "asInvoker"` and `allowElevation: false` with install-directory writability checks before silent updates.',
+            '- **Non-admin game folder & launcher handling**: Direct launcher spawn with graceful fallback, real Windows NTFS ACL write-permission checks in Settings, and clear non-admin folder guidance.',
+            '- **Windows UIPI diagnostics**: Zero-handle UIPI detection across Combat Assist, Hilbert''s Hotel, Coffeehouse, and Scarlet Gambit so elevated-game input blocks pause cleanly with localized guidance.',
+            ('- **Prebuilt mods & assets**: Bundled from upstream `{0}` (Silver Palace `1.0.1.21`).' -f $env:UPSTREAM_TAG),
+            '',
+            '### Notes',
+            '- Install Silver Palace in a user-writable folder (e.g., `C:\Games\...`) if you use mod installation or live toggles without admin rights.',
+            '- Run Silver Palace without administrator rights so Windows UIPI allows unprivileged automation input.'
+          )
+          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          ($notesLines -join "`n") | Set-Content -LiteralPath $notesFile -Encoding utf8NoBOM
+
+          gh release view $tag -R ${{ github.repository }} 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $tag -R ${{ github.repository }} --title "Silver Palace Bureau $tag (Non-Admin)" --notes-file $notesFile
+            gh release upload $tag build\dist\Silver-Palace-Bureau-Setup.exe build\dist\SHA256SUMS.txt -R ${{ github.repository }} --clobber
+          } else {
+            gh release create $tag build\dist\Silver-Palace-Bureau-Setup.exe build\dist\SHA256SUMS.txt `
+              -R ${{ github.repository }} `
+              --title "Silver Palace Bureau $tag (Non-Admin)" `
+              --notes-file $notesFile
+          }
