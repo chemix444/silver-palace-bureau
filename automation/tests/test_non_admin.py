@@ -373,6 +373,21 @@ class TaskUipiHandlingTest(unittest.TestCase):
                 self.assertEqual(st["detail"], UIPI_PAUSE_REASON)
                 self.assertTrue(st["uipiBlocked"])
 
+    def test_routine_writes_uipi_blocked_status(self):
+        fake_mods = {}
+        if "lupa" not in sys.modules:
+            fake_mods["lupa"] = mock.MagicMock()
+        with mock.patch.dict(sys.modules, fake_mods):
+            routine = importlib.import_module("automation.tasks.routine")
+            with tempfile.TemporaryDirectory() as td:
+                with mock.patch.object(sys, "argv", ["rewards", "--live-dir", td]), \
+                        mock.patch.object(routine, "game_window", return_value=77), \
+                        mock.patch.object(routine.window, "is_uipi_blocked", return_value=True):
+                    routine.main("rewards")
+                st = json.loads((Path(td) / "status.json").read_text(encoding="utf-8"))
+                self.assertEqual(st["detail"], UIPI_PAUSE_REASON)
+                self.assertTrue(st["uipiBlocked"])
+
 
 class PackagingAndSourceGuardsTest(unittest.TestCase):
     def test_helper_manifest_is_as_invoker(self):

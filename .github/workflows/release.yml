@@ -142,8 +142,13 @@ jobs:
             throw "scripts\helper.manifest must declare asInvoker with uiAccess=false"
           }
 
+          foreach ($file in 'app/src/main/curio.json', 'app/src/renderer/js/kits.js') {
+            if (-not (Test-Path $file)) { throw "Missing $file" }
+          }
+
           python -m PyInstaller --noconfirm --clean --log-level WARN --onedir --name helper `
             --manifest $helperManifest `
+            --add-data "$repo\app\src\main\curio.json;app\src\main" `
             --paths $repo `
             --add-data "$repo\automation\templates;templates" `
             --add-data "$repo\assets;assets" `
@@ -161,9 +166,14 @@ jobs:
             throw "onnxruntime was not bundled into build\resources\bot\_internal\onnxruntime"
           }
 
-          foreach ($sub in 'coffee', 'combat', 'hilbert', 'gambit') {
+          foreach ($sub in 'coffee', 'combat', 'hilbert', 'gambit', 'training', 'craft', 'curio', 'rewards', 'property') {
             & build\resources\bot\helper.exe $sub --help | Out-Null
             if ($LASTEXITCODE) { throw "helper.exe $sub --help failed" }
+          }
+
+          foreach ($mode in 'training', 'craft', 'curio', 'rewards', 'property') {
+            & build\resources\bot\helper.exe $mode --self-test
+            if ($LASTEXITCODE) { throw "helper.exe $mode --self-test failed" }
           }
 
           Write-Host "Running packaged helper.exe OCR self-test (hilbert --self-test)..."
@@ -218,17 +228,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $tag = "${{ steps.meta.outputs.tag }}"
           $version = "${{ steps.meta.outputs.version }}"
+          $builtFor = (Get-Content 'build\resources\mods\release.json' -Raw | ConvertFrom-Json).builtFor
           $notesLines = @(
             "## Silver Palace Bureau $tag (Non-Admin Build)",
             '',
             'Built on Windows without administrator / UAC elevation requirements.',
             '',
             '### Highlights',
-            '- **Zero UAC prompts for automation**: Replaced elevated PowerShell `-Verb RunAs` helper launches with direct unprivileged spawning (`helper-process.js`) and an explicit `asInvoker` manifest on `helper.exe`, `Silver Palace Bureau.exe`, and `Silver-Palace-Bureau-Setup.exe`.',
+            '- **Zero UAC prompts for automation**: Replaced elevated PowerShell `-Verb RunAs` helper launches with direct unprivileged spawning (`helper-process.js`) across all helpers (Combat Assist, Hilbert''s Hotel, Coffeehouse, Scarlet Gambit, Daily rewards / City Property Assistance, Training / Craft / Curio) with explicit `asInvoker` manifests on `helper.exe`, `Silver Palace Bureau.exe`, and `Silver-Palace-Bureau-Setup.exe`.',
             '- **Per-user NSIS installer & fork-only update banner**: Configured `requestedExecutionLevel: "asInvoker"` and `allowElevation: false`; checks `chemix444/silver-palace-bureau` for newer releases and opens the GitHub release page directly with a Download button (no PowerShell update helper).',
             '- **Non-admin game folder & launcher handling**: Direct launcher spawn with graceful fallback, real Windows NTFS ACL write-permission checks in Settings, and clear non-admin folder guidance.',
-            '- **Windows UIPI diagnostics**: Zero-handle UIPI detection across Combat Assist, Hilbert''s Hotel, Coffeehouse, and Scarlet Gambit so elevated-game input blocks pause cleanly with localized guidance.',
-            ('- **Prebuilt mods & assets**: Bundled from upstream `{0}` (Silver Palace `1.0.1.21`).' -f $env:UPSTREAM_TAG),
+            '- **Windows UIPI diagnostics**: Zero-handle UIPI detection across all automation helpers so elevated-game input blocks pause cleanly with localized guidance.',
+            ('- **Prebuilt mods & assets**: Bundled from upstream `{0}` (Silver Palace `{1}`).' -f $env:UPSTREAM_TAG, $builtFor),
             '',
             '### Notes',
             '- Install Silver Palace in a user-writable folder (e.g., `C:\Games\...`) if you use mod installation or live toggles without admin rights.',
