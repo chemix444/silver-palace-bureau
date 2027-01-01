@@ -77,7 +77,7 @@ test("all 4 helper bots accept injectable launcher, drop UAC errors, and surface
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const failLaunch = async () => 0;
 
-  const coffee = coffeeBot(root, root, () => {}, failLaunch);
+  const coffee = coffeeBot(root, root, () => {}, (run) => run(), failLaunch);
   const combat = combatBot(root, root, () => {}, failLaunch);
   const hilbert = hilbertBot(root, root, () => {}, failLaunch);
   const gambit = gambitBot(root, root, () => {}, failLaunch);

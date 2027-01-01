@@ -70,9 +70,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git remote add upstream "https://github.com/${UPSTREAM_REPO}.git" 2>/dev/null || true
-          git fetch upstream --tags main
+          git fetch --no-tags upstream main
+          git fetch --no-tags upstream "refs/tags/${LATEST_TAG}:refs/remotes/upstream/tags/${LATEST_TAG}" || true
 
-          UPSTREAM_COMMIT=$(git rev-parse "refs/tags/${LATEST_TAG}^{commit}" 2>/dev/null || git rev-parse upstream/main)
+          UPSTREAM_COMMIT=$(git rev-parse "refs/remotes/upstream/tags/${LATEST_TAG}^{commit}" 2>/dev/null || git rev-parse upstream/main)
           echo "Upstream commit for ${LATEST_TAG}: ${UPSTREAM_COMMIT}"
 
           COMMIT_LOG=$(git log --oneline "${SYNCED_COMMIT}..${UPSTREAM_COMMIT}" || true)
@@ -84,6 +85,8 @@ jobs:
             | grep -E '^\+[^+]' \
             | grep -Eni '(-Verb[[:space:]]+RunAs|IsUserAnAdmin|requireAdministrator|highestAvailable|--uac-admin|--uac-uiaccess|startElevated|elevated\.js|run (it|the Bureau) as administrator|permission prompt|ShellExecute|Start-Process|OpenProcess|SetWindowsHookEx|AttachThreadInput|MurasakiYou/silver-palace-bureau)' \
             | head -n 40 || true)
+
+          PREV_VERSION=$(node -p 'JSON.parse(require("fs").readFileSync("app/package.json","utf8")).version')
 
           BRANCH="sync-upstream-${LATEST_TAG}"
           git checkout -B "$BRANCH"
@@ -101,15 +104,15 @@ jobs:
           NEXT_VERSION=""
 
           if [[ "$MERGE_OK" == "1" ]]; then
-            # Compute next fork version: strictly greater than current fork version AND >= upstream tag version
+            # Compute next fork version: strictly greater than pre-merge fork version AND >= upstream tag version
             NEXT_VERSION=$(node -e '
               const fs = require("fs");
               const parse = (v) => v.replace(/^v/, "").split(".").map(Number);
               const cmp = (a, b) => (a[0]-b[0]) || (a[1]-b[1]) || (a[2]-b[2]);
               const pkg = JSON.parse(fs.readFileSync("app/package.json", "utf8"));
-              const cur = parse(pkg.version);
-              const up = parse(process.argv[1]);
-              const next = cmp(up, cur) > 0 ? up : [cur[0], cur[1], cur[2] + 1];
+              const prev = parse(process.argv[1]);
+              const up = parse(process.argv[2]);
+              const next = cmp(up, prev) > 0 ? up : [prev[0], prev[1], prev[2] + 1];
               const nextStr = next.join(".");
               pkg.version = nextStr;
               pkg.homepage = "https://github.com/chemix444/silver-palace-bureau";
@@ -123,7 +126,7 @@ jobs:
               if (lock.packages && lock.packages[""]) lock.packages[""].version = nextStr;
               fs.writeFileSync("app/package-lock.json", JSON.stringify(lock, null, 2) + "\n");
               console.log(nextStr);
-            ' "$LATEST_TAG")
+            ' "$PREV_VERSION" "$LATEST_TAG")
 
             node -e '
               const fs = require("fs");
@@ -159,7 +162,7 @@ jobs:
               --base main --head "$BRANCH" \
               --title "Sync upstream ${LATEST_TAG} (non-admin v${NEXT_VERSION})" \
               --body "$PR_BODY" 2>&1); then
-              gh pr merge "$PR_URL" -R "${{ github.repository }}" --squash --delete-branch
+              gh pr merge "$PR_URL" -R "${{ github.repository }}" --merge --delete-branch
               echo "Auto-merged ${PR_URL}"
             else
               echo "PR creation unavailable (${PR_URL}); merging directly to main."
