@@ -7,8 +7,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { startHelper } = require("./helper-process");
 
+// dailyLaunch: wraps scheduled daily runs (e.g. suspending Combat Assist).
 // launch: helper-process.startHelper, replaceable in tests.
-module.exports = function coffeeBot(botDir, stateDir, log = () => {}, launch = startHelper) {
+module.exports = function coffeeBot(botDir, stateDir, log = () => {}, dailyLaunch = run => run(), launch = startHelper) {
   const dir = path.join(stateDir, "coffee");
   const exe = path.join(botDir, "helper.exe");
   const pidFile = path.join(dir, "pid.txt");
@@ -82,7 +83,8 @@ module.exports = function coffeeBot(botDir, stateDir, log = () => {}, launch = s
     if (auto.tries >= 3 || now - auto.at < 30 * 60e3) return;
     Object.assign(auto, { tries: auto.tries + 1, at: +now, on: true });
     log(`coffee bot: daily run, try ${auto.tries}`);
-    await bot.start(0);
+    await dailyLaunch(() => bot.start(0));
+    return true; // Recheck game liveness next tick after launch.
   }
 
   return { state, start, stop, daily };

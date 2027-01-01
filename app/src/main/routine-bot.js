@@ -14,15 +14,21 @@ module.exports = function routineBot(botDir, stateDir, log = () => {}, launch = 
   let starting = false;
 
   function state() {
-    let st = {};
-    try { st = JSON.parse(fs.readFileSync(status, "utf8")); } catch {}
+    let detail = "", outcome = null, uipiBlocked = false;
+    try {
+      const result = JSON.parse(fs.readFileSync(status, "utf8"));
+      detail = result.detail || "";
+      uipiBlocked = !!result.uipiBlocked;
+      if (result.mode && detail) outcome = { mode: result.mode, at: fs.statSync(status).mtimeMs, detail };
+    } catch {}
     return {
       available: fs.existsSync(exe),
       running: running(),
       starting,
       stopping: fs.existsSync(stopFile),
-      detail: st.detail || "",
-      uipiBlocked: !!st.uipiBlocked,
+      detail,
+      outcome,
+      uipiBlocked,
     };
   }
 

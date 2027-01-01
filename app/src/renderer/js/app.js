@@ -273,20 +273,20 @@ $("coffeeTime").addEventListener("change", (e) => { if (api && e.target.value) a
 // ---------- automation: Combat Assist ----------
 const combatOn = $("combatOn");
 const COMBAT_OPTIONS = ["combatParry", "combatDodge", "combatLock", "combatBg"];
-let combatState = { available: true, running: false, stopping: false, phase: "off", desired: false, hilbertRunning: false, gameRunning: false, parries: 0, dodges: 0, pauseReason: "" };
+let combatState = { available: true, running: false, stopping: false, phase: "off", desired: false, automationRunning: false, gameRunning: false, parries: 0, dodges: 0, pauseReason: "" };
 
 function syncCombat() {
   const s = combatState;
   const live = s.running && !s.stopping;
   let badge = "Off", cls = "pill", hint = t("Turn on Casual Mode in the game: Settings → Battle.");
   if (!s.available) badge = "Not set up";
-  else if (s.hilbertRunning && s.desired) { badge = "Paused"; cls = "pill pending"; hint = t("Paused for Hilbert's Hotel; back on when the run ends."); }
+  else if (s.automationRunning && s.desired) { badge = "Paused"; cls = "pill pending"; hint = t("Paused during automation. Resumes when all runs finish."); }
   else if (!s.desired) hint = live ? t("Off. F9 in game turns it back on.") : hint;
   else if (!live) { badge = "On"; cls = "pill pending"; hint = t(s.gameRunning ? "Starting…" : "Starts with the game."); }
   else if (s.phase === "fighting" || s.phase === "fighting_bg") { badge = "Fighting"; cls = "pill on"; }
   else if (s.phase === "paused") { badge = "Paused"; cls = "pill pending"; hint = `${t("Paused:")} ${t(s.pauseReason || "menu")}`; }
   else { badge = "Watching"; cls = "pill on"; }
-  if (live && s.desired && s.phase !== "paused" && !(s.hilbertRunning && s.desired)) {
+  if (live && s.desired && s.phase !== "paused" && !(s.automationRunning && s.desired)) {
     hint = `${s.parries || 0} ${t("parries")} · ${s.dodges || 0} ${t("dodges")} · ${t("F9 turns it off")}`;
   }
   $("pillCombat").textContent = t(badge);
@@ -450,7 +450,7 @@ async function renderMarkerLegend(load = () => api.markerLegend()) {
 }
 
 // ---------- foldouts: remember which ones are open ----------
-const foldKey = (el) => `fold:${el.closest(".view").id}/${el.querySelector("summary").firstChild.textContent.trim()}`;
+const foldKey = (el) => `fold:${el.closest(".view").id}/${(el.dataset.foldName ?? el.querySelector("summary").firstChild.textContent).trim()}`;
 function restoreFold(el) {
   const saved = localStorage.getItem(foldKey(el));
   if (saved) el.open = saved === "open";
@@ -460,10 +460,12 @@ document.querySelector("main").addEventListener("toggle", (e) => {
 }, true); // toggle does not bubble
 
 /** Add a foldout titled `name` with [label, value] rows to `parent`. */
-function foldout(parent, name, rows, ...badge) {
+function foldout(parent, name, rows, badge, foldName) {
   const box = Object.assign(document.createElement("details"), { className: "character" });
+  if (foldName != null) box.dataset.foldName = foldName;
   const summary = document.createElement("summary");
-  summary.append(name, ...badge);
+  summary.append(name);
+  if (badge) summary.append(badge);
   const grid = Object.assign(document.createElement("div"), { className: "gift-row" });
   for (const [label, value] of rows) {
     grid.append(
@@ -498,7 +500,7 @@ function showChecklist(text) {
     const rows = Object.entries(kinds).sort((a, b) => rank(b[0]) - rank(a[0]))
       .map(([kind, k]) => [t(kind), k.total ? `${k.left} / ${k.total}` : String(k.left)]);
     const badge = Object.assign(document.createElement("em"), { className: left ? "pill" : "pill on", textContent: left ? `${left} ${t("left")}` : t("Done") });
-    foldout(list, name, rows, badge);
+    foldout(list, name.replace(/ \(Sewer\)$/, t(" (Sewer)")), rows, badge, name);
   }
 }
 async function refreshChecklist() {
@@ -539,10 +541,10 @@ function syncAbout() {
   $("aboutText").textContent = parts.join(" · ");
 }
 
-document.querySelectorAll("[data-lang]").forEach((b) => b.addEventListener("click", async () => {
+document.querySelectorAll("[data-lang]").forEach((b) => b.addEventListener("click", () => {
   if (!api || b.dataset.lang === LANG) return;
-  await api.saveSettings({ language: b.dataset.lang });
-  location.reload();
+  saveLanguageSelection();
+  api.saveSettings({ language: b.dataset.lang });
 }));
 $("btnMcp").addEventListener("click", async () => {
   if (!api) return;
@@ -785,7 +787,13 @@ function showRoutine(state) {
   $("btnRoutine").textContent = t(busy ? "Stop" : "Start");
   $("btnRoutine").disabled = state.available === false || state.starting || (state.running && state.stopping);
   for (const id of ["routineMode", "routineTarget", "routineQuantity", "routineOffer"]) $(id).disabled = !!busy;
-  if (state.detail || busy) {
+  const result = state.outcome;
+  const option = result && Array.from($("routineMode").options).find(o => o.value === result.mode);
+  if (!busy && option && state.detail === result.detail) {
+    const note = [new Date(result.at).toLocaleString(), option.textContent, t(result.detail)].join(" · ");
+    if ($("routineNote").textContent !== note) $("routineNote").textContent = note;
+    $("routineNote").classList.toggle("err", !!state.uipiBlocked);
+  } else if (state.detail || busy) {
     $("routineNote").textContent = t(state.detail || "");
     $("routineNote").classList.toggle("err", !!state.uipiBlocked);
   }
@@ -828,12 +836,38 @@ function setupKits() {
   renderKit();
 }
 
+// The language switch reloads this window. Consume the draft once on the next boot.
+function saveLanguageSelection() {
+  sessionStorage.setItem("languageSelection", JSON.stringify({
+    mode: $("routineMode").value, target: $("routineTarget").value,
+    offer: $("routineOffer").value, quantity: $("routineQuantity").value,
+    kit: $("kitIndex").selectedIndex, level: $("kitLevel").value,
+  }));
+}
+
+function restoreLanguageSelection() {
+  const draft = sessionStorage.getItem("languageSelection");
+  sessionStorage.removeItem("languageSelection");
+  if (!draft) return;
+  const { mode, target, offer, quantity, kit, level } = JSON.parse(draft);
+  $("routineMode").value = mode;
+  selectRoutine();
+  $("routineTarget").value = target;
+  $("routineOffer").value = offer;
+  $("routineQuantity").value = quantity;
+  showCost();
+  $("kitIndex").selectedIndex = kit;
+  $("kitLevel").value = level;
+  renderKit();
+}
+
 // ---------- boot ----------
 function start(language, locale) {
   setLanguage(language, locale);
   setupKits();
   $("routineOffer").replaceChildren(...Object.keys(offers).map(name => new Option(t(name), name)));
   selectRoutine();
+  restoreLanguageSelection();
   document.querySelectorAll("[data-lang]").forEach((b) => b.classList.toggle("on", b.dataset.lang === LANG));
   renderGifts();
   document.querySelectorAll("main details").forEach(restoreFold);
